@@ -272,21 +272,27 @@ export interface RandomRecommendationSession {
 }
 
 export interface RandomRecommendationMetric {
-  exposed: number;
+  served: number;
+  visible: number;
   opened: number;
   effectiveReads: number;
   quickExits: number;
-  manualDeletes: number;
-  effectiveReadRate: number;
-  manualDeletesPer100Opens: number;
+  visibleManualDeletes: number;
+  manualDeletesBeforeOpen: number;
+  manualDeletesAfterEffectiveRead: number;
+  effectiveReadsNotDeleted: number;
+  openedWithoutVisibility: number;
+  manualDeletesWithoutVisibility: number;
+  effectiveReadRate: number | null;
+  manualDeletesPer100Visible: number | null;
 }
 
 export interface RandomRecommendationTopicCoverage {
   candidateTopicCount: number;
-  exposedTopicCount: number;
+  visibleTopicCount: number;
   explorationTopicCount: number;
-  exposureCoverage: number;
-  explorationCoverage: number;
+  visibilityCoverage: number | null;
+  explorationCoverage: number | null;
 }
 
 export interface RandomRecommendationAlgorithmMetrics {

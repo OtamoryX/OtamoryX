@@ -89,6 +89,14 @@
                   })
                 }}
               </p>
+              <p class="mt-1 text-xs text-[var(--text-tertiary)]">
+                {{
+                  t("recommendationInsights.metrics.effectiveReadDeletionStages", {
+                    deleted: metrics.overall.manualDeletesAfterEffectiveRead,
+                    notDeleted: metrics.overall.effectiveReadsNotDeleted,
+                  })
+                }}
+              </p>
             </div>
             <div class="py-4 sm:px-4">
               <dt class="text-xs text-[var(--text-secondary)]">
@@ -101,8 +109,9 @@
               </dd>
               <p class="mt-1 text-xs text-[var(--text-tertiary)]">
                 {{
-                  t("recommendationInsights.metrics.exposed", {
-                    count: metrics.overall.exposed,
+                  t("recommendationInsights.metrics.servedVisible", {
+                    served: metrics.overall.served,
+                    visible: metrics.overall.visible,
                   })
                 }}
               </p>
@@ -122,24 +131,41 @@
             </div>
             <div class="py-4 sm:px-4 sm:last:pr-0">
               <dt class="text-xs text-[var(--text-secondary)]">
-                {{
-                  t("recommendationInsights.metrics.manualDeletesPer100Opens")
-                }}
+                {{ t("recommendationInsights.metrics.manualDeletesPer100Visible") }}
               </dt>
               <dd
                 class="mt-1 text-2xl font-semibold text-[var(--text-primary)]"
               >
-                {{ formatDecimal(metrics.overall.manualDeletesPer100Opens) }}
+                {{ formatDecimal(metrics.overall.manualDeletesPer100Visible) }}
               </dd>
               <p class="mt-1 text-xs text-[var(--text-tertiary)]">
                 {{
                   t("recommendationInsights.metrics.manualDeleteDetail", {
-                    count: metrics.overall.manualDeletes,
+                    count: metrics.overall.visibleManualDeletes,
+                  })
+                }}
+              </p>
+              <p class="mt-1 text-xs text-[var(--text-tertiary)]">
+                {{
+                  t("recommendationInsights.metrics.manualDeletesBeforeOpen", {
+                    count: metrics.overall.manualDeletesBeforeOpen,
                   })
                 }}
               </p>
             </div>
           </dl>
+
+          <p
+            v-if="metrics.overall.openedWithoutVisibility || metrics.overall.manualDeletesWithoutVisibility"
+            class="mt-3 text-xs text-[var(--text-tertiary)]"
+          >
+            {{
+              t("recommendationInsights.metrics.missingVisibility", {
+                opened: metrics.overall.openedWithoutVisibility,
+                deleted: metrics.overall.manualDeletesWithoutVisibility,
+              })
+            }}
+          </p>
 
           <p
             v-if="!hasSufficientSample"
@@ -207,8 +233,11 @@
                 {{ t("recommendationInsights.topics.exposed") }}
               </dt>
               <dd class="mt-1 text-sm font-medium text-[var(--text-primary)]">
-                {{ metrics.topics.exposedTopicCount }} /
-                {{ metrics.topics.candidateTopicCount }}
+                <template v-if="metrics.topics.candidateTopicCount">
+                  {{ metrics.topics.visibleTopicCount }} /
+                  {{ metrics.topics.candidateTopicCount }}
+                </template>
+                <template v-else>{{ t("recommendationInsights.metrics.noSample") }}</template>
               </dd>
               <p class="mt-1 text-xs text-[var(--text-tertiary)]">
                 {{ t("recommendationInsights.topics.exposedDetail") }}
@@ -403,7 +432,7 @@ const ruleMutation = useMutation({
 
 const metrics = computed(() => metricsQuery.data.value);
 const rules = computed(() => rulesQuery.data.value ?? []);
-const hasActivity = computed(() => (metrics.value?.overall.exposed ?? 0) > 0);
+const hasActivity = computed(() => (metrics.value?.overall.served ?? 0) > 0);
 const hasSufficientSample = computed(
   () => (metrics.value?.overall.opened ?? 0) >= 20,
 );
@@ -435,10 +464,13 @@ const recommendationGroups = computed(() => {
   ];
 });
 
-const formatPercent = (value: number) => `${Math.round(value * 100)}%`;
-const formatDecimal = (value: number) => Number(value).toFixed(1);
-const percentWidth = (value: number) =>
-  `${Math.round(Math.max(0, Math.min(1, value)) * 100)}%`;
+const noSample = () => t("recommendationInsights.metrics.noSample");
+const formatPercent = (value: number | null) =>
+  value === null ? noSample() : `${Math.round(value * 100)}%`;
+const formatDecimal = (value: number | null) =>
+  value === null ? noSample() : value.toFixed(1);
+const percentWidth = (value: number | null) =>
+  `${Math.round(Math.max(0, Math.min(1, value ?? 0)) * 100)}%`;
 
 const actionLabel = (action: PreferenceRule["action"]) =>
   ({

@@ -708,6 +708,7 @@ export const reportRandomRecommendationImpressions = async (
   await api.post(
     `/archives/random/session/${encodeURIComponent(sessionId)}/impressions`,
     { positions },
+    { timeout: 2500 },
   );
 };
 

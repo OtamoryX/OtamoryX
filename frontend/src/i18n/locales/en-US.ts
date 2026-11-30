@@ -2,7 +2,7 @@ export default {
   recommendationInsights: {
     title: "Recommendation insights",
     description:
-      "Only behavior after opening a book from Random picks is counted, so you can see whether recommendations fit your reading choices.",
+      "Tracks what Random picks served, what was visible, and what happened next. Rates use visible cards only.",
     period: "{days} days",
     aria: {
       period: "Metric period",
@@ -17,20 +17,25 @@ export default {
       rules: "Preference rules are temporarily unavailable.",
     },
     empty: {
-      recommendations:
-        "No data to show yet. Open and read a comic from Random picks to see recommendation and exploration performance here.",
+      recommendations: "No Random picks were recorded in this period.",
       rules:
         "The system is still collecting reading signals and has not formed a preference rule to show yet.",
     },
     metrics: {
       effectiveReadRate: "Effective reading rate",
       effectiveReadSummary: "{effectiveReads} effective reads / {opened} opens",
+      effectiveReadDeletionStages:
+        "{deleted} deleted after effective reading / {notDeleted} not deleted as of this report",
       opened: "Opened",
-      exposed: "{count} shown",
+      servedVisible: "{served} served / {visible} visible",
       quickExits: "Quick exits",
       quickExitDetail: "Left the reader soon after opening",
-      manualDeletesPer100Opens: "Manual deletes per 100 opens",
-      manualDeleteDetail: "{count} manual deletes",
+      manualDeletesPer100Visible: "Manual deletes per 100 visible",
+      manualDeleteDetail: "{count} visible cards manually deleted",
+      manualDeletesBeforeOpen: "{count} served cards deleted before opening",
+      missingVisibility:
+        "No visibility recorded for {opened} opens and {deleted} manual deletes; excluded from rates.",
+      noSample: "No sample",
       sampleWarning:
         "There are only {count} opens. This data is for observation and is not enough to judge recommendation quality yet.",
     },
@@ -42,10 +47,10 @@ export default {
       exploration: "Exploration content",
     },
     topics: {
-      exposed: "Topics reached",
-      exposedDetail: "Different topics shown among candidate content",
-      exploration: "New topics from exploration",
-      explorationDetail: "Topics from unknown or new combinations",
+      exposed: "Visible topics",
+      exposedDetail: "Different topics among visible cards",
+      exploration: "Visible exploration topics",
+      explorationDetail: "Different topics among visible exploration cards",
     },
     howItWorks: {
       title: "How recommendations work",

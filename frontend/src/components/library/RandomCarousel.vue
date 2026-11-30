@@ -25,6 +25,7 @@
           v-if="!isCollapsed"
           class="p-1 rounded text-[var(--text-tertiary)] hover:text-[var(--accent)] transition-colors"
           title="刷新"
+          :disabled="isRefreshing"
           @click="handleRefresh"
         >
           <svg
@@ -158,93 +159,135 @@ const { data, isLoading } = useQuery({
 
 const archives = computed(() => data.value?.archives || [])
 
-// Report the cards that actually entered the carousel viewport so the backend can downweight
-// exactly what the user saw on the next refresh. The first screen is assumed seen by the server;
-// cards further right are only counted once this observer has reported them.
+// The backend assumes the first three slots are seen; any other slots require observation.
 const IMPRESSION_DEBOUNCE_MS = 400
-const reportedPositions = new Set<number>()
-const pendingPositions = new Set<number>()
-let impressionTimer: ReturnType<typeof setTimeout> | null = null
-let cardObserver: IntersectionObserver | null = null
+const IMPRESSION_RETRY_DELAYS_MS = [500, 1500]
 
-const flushImpressions = async () => {
-  const sessionId = data.value?.sessionId
-  if (!sessionId || pendingPositions.size === 0) return
-  const positions = [...pendingPositions]
-    .filter((position) => !reportedPositions.has(position))
-    .sort((left, right) => left - right)
-  pendingPositions.clear()
-  if (positions.length === 0) return
-  for (const position of positions) reportedPositions.add(position)
-  try {
-    await reportRandomRecommendationImpressions(sessionId, positions)
-  } catch (error) {
-    if (data.value?.sessionId === sessionId) {
-      for (const position of positions) reportedPositions.delete(position)
-    }
-    console.debug('recommendation impressions were not recorded', error)
+interface SessionImpressions {
+  sessionId: string
+  seen: Set<number>
+  pending: Set<number>
+  timer?: ReturnType<typeof setTimeout>
+  inFlight?: Promise<number[]>
+  failures: number
+}
+
+const impressions = new Map<string, SessionImpressions>()
+let observation: { observer: IntersectionObserver; record: (entries: IntersectionObserverEntry[]) => void } | undefined
+let disposed = false
+
+const pruneImpressions = (batch: SessionImpressions) => {
+  if ((disposed || batch.sessionId !== data.value?.sessionId) && !batch.pending.size && !batch.inFlight) {
+    impressions.delete(batch.sessionId)
   }
 }
 
-const scheduleImpressionFlush = () => {
-  if (impressionTimer !== null) return
-  impressionTimer = setTimeout(() => {
-    impressionTimer = null
-    void flushImpressions()
-  }, IMPRESSION_DEBOUNCE_MS)
+const cancelImpressionTimer = (batch: SessionImpressions) => {
+  if (batch.timer !== undefined) clearTimeout(batch.timer)
+  batch.timer = undefined
+}
+
+const scheduleImpressionFlush = (batch: SessionImpressions, delay: number) => {
+  if (disposed || batch.timer !== undefined || batch.inFlight || !batch.pending.size) return
+  batch.timer = setTimeout(() => {
+    batch.timer = undefined
+    void flushImpressions(batch)
+  }, delay)
+}
+
+const flushImpressions = (batch: SessionImpressions): Promise<number[]> => {
+  cancelImpressionTimer(batch)
+  if (batch.inFlight) return batch.inFlight
+  const positions = [...batch.pending].sort((left, right) => left - right)
+  if (!positions.length) return Promise.resolve(positions)
+
+  batch.inFlight = Promise.resolve().then(async () => {
+    let delay = IMPRESSION_DEBOUNCE_MS
+    try {
+      await reportRandomRecommendationImpressions(batch.sessionId, positions)
+      batch.failures = 0
+      for (const position of positions) batch.pending.delete(position)
+    } catch {
+      const retryDelay = IMPRESSION_RETRY_DELAYS_MS[batch.failures++]
+      if (retryDelay !== undefined && !disposed) {
+        delay = retryDelay
+      } else {
+        // Leave later discoveries eligible for their own attempt, but stop retrying this batch.
+        for (const position of positions) batch.pending.delete(position)
+        batch.failures = 0
+      }
+    } finally {
+      batch.inFlight = undefined
+      scheduleImpressionFlush(batch, delay)
+      pruneImpressions(batch)
+    }
+    return positions
+  })
+  return batch.inFlight
+}
+
+const drainObserver = () => {
+  if (observation) observation.record(observation.observer.takeRecords())
 }
 
 const disconnectObserver = () => {
-  cardObserver?.disconnect()
-  cardObserver = null
+  drainObserver()
+  observation?.observer.disconnect()
+  observation = undefined
 }
 
-const observeCards = async () => {
+// A request already in flight may not include everything discovered before the refresh click.
+const submitDiscoveredImpressions = async (batch: SessionImpressions) => {
+  const discovered = [...batch.pending]
+  const attempted = await flushImpressions(batch)
+  if (discovered.some((position) => !attempted.includes(position))) {
+    await flushImpressions(batch)
+  }
+}
+
+watch([() => data.value?.sessionId, carouselScroll, isCollapsed], ([sessionId, root, collapsed], [previousId]) => {
   disconnectObserver()
-  await nextTick()
-  const root = carouselScroll.value
-  if (!root || typeof IntersectionObserver === 'undefined') return
-  cardObserver = new IntersectionObserver(
-    (entries) => {
-      let discovered = false
-      for (const entry of entries) {
-        if (!entry.isIntersecting || entry.intersectionRatio < 0.5) continue
-        const position = Number((entry.target as HTMLElement).dataset.position)
-        if (!Number.isInteger(position) || reportedPositions.has(position)) continue
-        pendingPositions.add(position)
-        discovered = true
-      }
-      if (discovered) scheduleImpressionFlush()
-    },
-    { root, threshold: 0.5 },
-  )
-  root.querySelectorAll<HTMLElement>('.carousel-item').forEach((card) => {
-    cardObserver?.observe(card)
+  if (previousId && previousId !== sessionId) {
+    const previous = impressions.get(previousId)
+    if (previous) pruneImpressions(previous)
+  }
+  if (!sessionId || !root || collapsed || typeof IntersectionObserver === 'undefined') return
+
+  let batch = impressions.get(sessionId)
+  if (!batch) {
+    batch = { sessionId, seen: new Set(), pending: new Set(), failures: 0 }
+    impressions.set(sessionId, batch)
+  }
+  const sessionBatch = batch
+  const cards = new Map<Element, number>()
+  root.querySelectorAll<HTMLElement>('.carousel-item[data-position]').forEach((card) => {
+    cards.set(card, Number(card.dataset.position))
   })
-}
-
-watch(
-  () => data.value?.sessionId,
-  () => {
-    reportedPositions.clear()
-    pendingPositions.clear()
-    void observeCards()
-  },
-  { immediate: true },
-)
-
-watch(
-  () => isCollapsed.value,
-  (collapsed) => {
-    if (collapsed) disconnectObserver()
-    else void observeCards()
-  },
-)
+  const record = (entries: IntersectionObserverEntry[]) => {
+    for (const entry of entries) {
+      if (!entry.isIntersecting || entry.intersectionRatio < 0.5) continue
+      const position = cards.get(entry.target)
+      if (position === undefined || sessionBatch.seen.has(position)) continue
+      sessionBatch.seen.add(position)
+      sessionBatch.pending.add(position)
+    }
+    scheduleImpressionFlush(sessionBatch, IMPRESSION_DEBOUNCE_MS)
+  }
+  const observer = new IntersectionObserver((entries) => {
+    if (observation?.observer === observer) record(entries)
+  }, { root, threshold: 0.5 })
+  observation = { observer, record }
+  for (const card of cards.keys()) observer.observe(card)
+}, { immediate: true, flush: 'post' })
 
 onBeforeUnmount(() => {
-  void flushImpressions()
+  disposed = true
   disconnectObserver()
-  if (impressionTimer !== null) clearTimeout(impressionTimer)
+  for (const batch of impressions.values()) {
+    cancelImpressionTimer(batch)
+    if (batch.pending.size) void submitDiscoveredImpressions(batch)
+  }
+  impressions.clear()
 })
 
 const toggleCollapse = () => {
@@ -257,12 +300,16 @@ const resetCarouselPosition = () => {
 }
 
 const handleRefresh = async () => {
+  if (isRefreshing.value) return
   isRefreshing.value = true
-  resetCarouselPosition()
-  // Send what was already on screen for the outgoing session before the new one replaces it.
-  void flushImpressions()
 
   try {
+    // Submit what was seen before drawing the next batch. Failed requests retry in the background.
+    drainObserver()
+    const sessionId = data.value?.sessionId
+    const batch = sessionId ? impressions.get(sessionId) : undefined
+    if (batch?.pending.size) await submitDiscoveredImpressions(batch)
+    if (disposed) return
     await queryClient.invalidateQueries({ queryKey: ['randomArchives'] })
     await nextTick()
     resetCarouselPosition()

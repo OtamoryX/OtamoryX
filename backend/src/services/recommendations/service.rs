@@ -42,7 +42,7 @@ const RECENT_EXPOSURE_AGE_HOURS: i64 = 2;
 // The first screen is assumed seen even before the client reports impressions. Three is the
 // smallest carousel layout (mobile); wider layouts report their additional visible cards through
 // the impressions endpoint, and cards never reported there keep their full weight.
-const VISIBLE_EXPOSURE_SLOTS: i64 = 3;
+pub(super) const VISIBLE_EXPOSURE_SLOTS: i64 = 3;
 // Sampling weight per unit of accumulated exposure. A full leading exposure in the newest batch
 // keeps about 8% of the normal weight, a leading card seen twice in a row about 0.6%, and the
 // floor keeps a repeatedly shown archive at 1% instead of cancelling it entirely.

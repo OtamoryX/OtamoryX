@@ -2,7 +2,7 @@ export default {
   recommendationInsights: {
     title: "推荐洞察",
     description:
-      "只统计从书库“随机精选”进入阅读器后的行为，用来观察推荐是否更贴近你的阅读选择。",
+      "统计“随机精选”下发、可见和后续行为。比例只用可见卡片。",
     period: "{days} 天",
     aria: {
       period: "统计周期",
@@ -17,19 +17,23 @@ export default {
       rules: "暂时无法读取偏好规则。",
     },
     empty: {
-      recommendations:
-        "暂无可展示的数据。开始从“随机精选”打开并阅读漫画后，这里会显示推荐与探索内容的表现。",
+      recommendations: "这段时间没有随机精选记录。",
       rules: "系统还在积累阅读信号，尚未形成可展示的偏好规则。",
     },
     metrics: {
       effectiveReadRate: "有效阅读率",
       effectiveReadSummary: "{effectiveReads} 次有效阅读 / {opened} 次打开",
+      effectiveReadDeletionStages: "有效阅读后删 {deleted} 本 / 截至统计未删 {notDeleted} 本",
       opened: "已打开",
-      exposed: "共展示 {count} 本",
+      servedVisible: "下发 {served} 本 / 可见 {visible} 本",
       quickExits: "快速退出",
       quickExitDetail: "打开后较快离开阅读器",
-      manualDeletesPer100Opens: "每百次打开的手动删除",
-      manualDeleteDetail: "{count} 次手动删除",
+      manualDeletesPer100Visible: "每百本可见的手动删除",
+      manualDeleteDetail: "可见卡片中手动删除 {count} 本",
+      manualDeletesBeforeOpen: "下发卡片中打开前删除 {count} 本",
+      missingVisibility:
+        "无可见记录：打开 {opened} 本，手动删除 {deleted} 本，不计入比例。",
+      noSample: "无样本",
       sampleWarning:
         "当前只有 {count} 次打开记录，数据仅供观察，暂不适合据此判断推荐效果。",
     },
@@ -41,10 +45,10 @@ export default {
       exploration: "探索内容",
     },
     topics: {
-      exposed: "已接触题材",
-      exposedDetail: "候选内容中已展示的不同题材数",
-      exploration: "探索带来的新题材",
-      explorationDetail: "来自未知或新组合的题材数",
+      exposed: "可见题材",
+      exposedDetail: "可见卡片中不同题材数",
+      exploration: "可见探索题材",
+      explorationDetail: "可见探索卡片中不同题材数",
     },
     howItWorks: {
       title: "推荐如何工作",
