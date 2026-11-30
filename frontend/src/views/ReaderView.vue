@@ -639,7 +639,7 @@
 
 <script setup lang="ts">
 import { ref, computed, onMounted, onUnmounted, watch } from "vue";
-import { useRoute, useRouter, onBeforeRouteLeave } from "vue-router";
+import { useRoute, useRouter, onBeforeRouteLeave, onBeforeRouteUpdate } from "vue-router";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/vue-query";
 import {
   getArchive,
@@ -706,6 +706,7 @@ const titleDisplayStore = useTitleDisplayStore();
 const LIBRARY_RETURN_ARCHIVE_KEY = "library-return-archive-id";
 
 const archiveId = computed(() => route.params.id as string);
+let readerDisposed = false;
 const collectionId = computed(() => typeof route.query.collection === "string" ? route.query.collection : null);
 const recommendationSessionId = computed(() => typeof route.query.recommendationSessionId === "string" ? route.query.recommendationSessionId : null);
 const recommendationPosition = computed(() => typeof route.query.recommendationPosition === "string" ? Number(route.query.recommendationPosition) : null);
@@ -923,7 +924,7 @@ const nextCollectionMember = computed(() => {
 });
 
 // 获取阅读进度
-const { data: progressData, isLoading: isProgressLoading } = useQuery({
+const { data: progressData } = useQuery({
   queryKey: computed(() => ["progress", archiveId.value]),
   queryFn: () => getProgress(archiveId.value),
   enabled: computed(() => !!archiveId.value),
@@ -1118,33 +1119,6 @@ const loadCurrentPage = async (isUserNavigation = false) => {
   }
 };
 
-const restoredProgressArchiveId = ref<string | null>(null);
-
-// 监听进度数据变化，恢复阅读位置
-watch(
-  progressData,
-  (newProgress) => {
-    console.log("progressData watch triggered:", {
-      newProgress,
-      currentPageBefore: currentPage.value,
-      archiveId: archiveId.value,
-    });
-
-    // 查询切换时可能短暂保留上一册的数据，只接受当前档案的进度。
-    if (newProgress?.archiveId && newProgress.archiveId !== archiveId.value) return;
-
-    if (newProgress && restoredProgressArchiveId.value !== archiveId.value) {
-      currentPage.value = newProgress.currentPage > 0 ? newProgress.currentPage : 1;
-      restoredProgressArchiveId.value = archiveId.value;
-      console.log("Set currentPage from initial progress:", currentPage.value);
-    } else if (!newProgress && currentPage.value <= 0) {
-      currentPage.value = 1;
-      console.log("No progress data, setting currentPage to 1");
-    }
-  },
-  { immediate: true },
-);
-
 // 预加载相关
 const preloadedPages = ref<Set<number>>(new Set());
 const preloadedUrls = ref<Map<number, string>>(new Map());
@@ -1333,7 +1307,6 @@ const switchCollectionMember = async (
   bookSwitchTransitionName.value = direction === "next" ? "book-switch-forward" : "book-switch-backward";
   isCollectionSwitching.value = true;
   try {
-    await flushProgressBeforeLeave();
     await router.replace({
       name: "reader",
       params: { id: targetArchiveId },
@@ -1393,6 +1366,9 @@ const pendingProgressPage = ref<number | null>(null);
 const leaveProgressFlushed = ref(false);
 const readerSessionKey = ref<string | null>(null);
 const readerSessionStartedAt = ref<number | null>(null);
+const readerSessionStartPage = ref<number | null>(null);
+let readerSessionExited = false;
+let leaveProgressFlushPromise: Promise<void> | null = null;
 
 const emitBehaviorEvent = (eventType: string, payload: Record<string, unknown> = {}) => {
   const archive = archiveId.value;
@@ -1418,7 +1394,7 @@ const emitBehaviorEvent = (eventType: string, payload: Record<string, unknown> =
 
 // 保存阅读进度（带防抖）
 const saveProgress = () => {
-  if (!archiveId.value || currentPage.value <= 0) return;
+  if (!archiveId.value || currentPage.value <= 0 || readerSessionStartPage.value === null) return;
 
   // 记录待保存的页码
   pendingProgressPage.value = currentPage.value;
@@ -1447,7 +1423,8 @@ const saveProgress = () => {
 };
 
 const flushProgressBeforeLeave = async () => {
-  if (leaveProgressFlushed.value) return;
+  if (leaveProgressFlushPromise) return leaveProgressFlushPromise;
+  if (leaveProgressFlushed.value || readerSessionStartPage.value === null) return;
   if (!archiveId.value || currentPage.value <= 0) return;
 
   if (saveProgressTimer.value) {
@@ -1458,37 +1435,57 @@ const flushProgressBeforeLeave = async () => {
   const finalPage = pendingProgressPage.value || currentPage.value;
   if (finalPage <= 0) return;
   pendingProgressPage.value = null;
+  const flushingArchiveId = archiveId.value;
+  const sessionId = readerSessionKey.value;
+  const request = {
+    currentPage: finalPage,
+    expectedVersion: expectedProgressVersion(),
+    readerSessionId: sessionId || undefined,
+    recommendationSessionId: recommendationSessionId.value || undefined,
+  };
 
-  try {
-    const progress = await updateProgress(archiveId.value, {
-      currentPage: finalPage,
-      expectedVersion: expectedProgressVersion(),
-      recommendationSessionId: recommendationSessionId.value || undefined,
-    });
-    queryClient.setQueryData(["progress", archiveId.value], progress);
-    queryClient.invalidateQueries({ queryKey: ["reading-history"] });
-    leaveProgressFlushed.value = true;
-    queryClient.invalidateQueries({ queryKey: ["progress", archiveId.value] });
-    queryClient.invalidateQueries({ queryKey: ["archive", archiveId.value] });
-  } catch (error) {
-    console.error("Failed to flush progress before leaving:", error);
-  }
+  leaveProgressFlushPromise = (async () => {
+    try {
+      const progress = await updateProgress(flushingArchiveId, request);
+      queryClient.setQueryData(["progress", flushingArchiveId], progress);
+      queryClient.invalidateQueries({ queryKey: ["reading-history"] });
+      if (sessionId === readerSessionKey.value) leaveProgressFlushed.value = true;
+      queryClient.invalidateQueries({ queryKey: ["progress", flushingArchiveId] });
+      queryClient.invalidateQueries({ queryKey: ["archive", flushingArchiveId] });
+    } catch (error) {
+      console.error("Failed to flush progress before leaving:", error);
+    } finally {
+      if (sessionId === readerSessionKey.value) leaveProgressFlushPromise = null;
+    }
+  })();
+  return leaveProgressFlushPromise;
+};
+
+const finishReaderSession = async () => {
+  // 在保存更新查询缓存之前固定退出数据；未恢复进度的打开不虚构阅读反馈。
+  const exit = !readerSessionExited && readerSessionStartPage.value !== null ? {
+    eventKey: readerSessionKey.value ? `${readerSessionKey.value}:exit` : undefined,
+    startPage: readerSessionStartPage.value,
+    endPage: currentPage.value,
+    totalPages: totalPages.value,
+    durationMs: readerSessionStartedAt.value !== null ? Math.max(0, Date.now() - readerSessionStartedAt.value) : undefined,
+    page: currentPage.value,
+    source: "reader",
+  } : null;
+  readerSessionExited = true;
+  await flushProgressBeforeLeave();
+  if (exit) emitBehaviorEvent("exit", exit);
 };
 
 onBeforeRouteLeave(async (to) => {
   if (to.name === "library" && archiveId.value) {
     sessionStorage.setItem(LIBRARY_RETURN_ARCHIVE_KEY, archiveId.value);
   }
-  await flushProgressBeforeLeave();
-  emitBehaviorEvent("exit", {
-    eventKey: readerSessionKey.value ? `${readerSessionKey.value}:exit` : undefined,
-    startPage: Math.max(1, Number(progressData.value?.currentPage || 1)),
-    endPage: currentPage.value,
-    totalPages: totalPages.value,
-    durationMs: readerSessionStartedAt.value ? Math.max(0, Date.now() - readerSessionStartedAt.value) : undefined,
-    page: currentPage.value,
-    source: "reader",
-  });
+  await finishReaderSession();
+});
+
+onBeforeRouteUpdate(async (to, from) => {
+  if (to.params.id !== from.params.id) await finishReaderSession();
 });
 
 // 注意：移除"new"标签的逻辑已移到后端Progress处理器中统一处理
@@ -2314,6 +2311,14 @@ watch(
   (newArchiveId, oldArchiveId) => {
     if (!newArchiveId) return;
     leaveProgressFlushed.value = false;
+    leaveProgressFlushPromise = null;
+    readerSessionStartPage.value = null;
+    readerSessionExited = false;
+    if (saveProgressTimer.value) {
+      clearTimeout(saveProgressTimer.value);
+      saveProgressTimer.value = null;
+    }
+    pendingProgressPage.value = null;
     readerSessionKey.value =
       typeof crypto !== "undefined" && "randomUUID" in crypto
         ? crypto.randomUUID()
@@ -2327,9 +2332,8 @@ watch(
     // 每本书的页图、预加载缓存和请求生命周期都必须隔离。
     if (oldArchiveId !== undefined && newArchiveId !== oldArchiveId) {
       clearArchivePageResources();
-      restoredProgressArchiveId.value = null;
       currentPage.value = 1;
-      totalPages.value = 1;
+      totalPages.value = archiveInfo.value?.id === newArchiveId ? archiveInfo.value.pageCount : 1;
       lastPluginExecutionSummary.value = null;
       deleteArchiveError.value = null;
     }
@@ -2340,6 +2344,19 @@ watch(
     }
   },
   { immediate: true }
+);
+
+// 必须在会话重置之后恢复（包括缓存命中）；每次打开只固定一次开始页。
+watch(
+  [archiveId, progressData],
+  ([id, progress]) => {
+    if (!id || readerDisposed || readerSessionExited || readerSessionStartPage.value !== null) return;
+    if (!progress || progress.archiveId !== id) return;
+    if (archiveInfo.value?.id !== id) totalPages.value = progress.totalPages;
+    currentPage.value = progress.currentPage > 0 ? progress.currentPage : 1;
+    readerSessionStartPage.value = currentPage.value;
+  },
+  { immediate: true },
 );
 
 // 页面可见性变化处理
@@ -2375,6 +2392,7 @@ onMounted(() => {
 });
 
 onUnmounted(() => {
+  readerDisposed = true;
   // 立即保存当前进度（不使用防抖）
   if (saveProgressTimer.value) {
     clearTimeout(saveProgressTimer.value);
@@ -2382,7 +2400,7 @@ onUnmounted(() => {
   }
 
   // 直接保存最新进度
-  if (!leaveProgressFlushed.value && archiveId.value && currentPage.value > 0) {
+  if (!leaveProgressFlushed.value && readerSessionStartPage.value !== null && archiveId.value && currentPage.value > 0) {
     const finalPage = pendingProgressPage.value || currentPage.value;
     console.log(`Saving final progress on unmount: page ${finalPage}`);
     updateProgressMutation.mutate({
