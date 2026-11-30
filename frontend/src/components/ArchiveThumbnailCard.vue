@@ -1,6 +1,6 @@
 <template>
   <div
-    class="archive-card bg-[var(--bg-card)] border border-[var(--border)] rounded cursor-pointer hover:border-[var(--accent)] transition-colors duration-150 overflow-hidden"
+    class="archive-card relative bg-[var(--bg-card)] border border-[var(--border)] rounded-xl cursor-pointer hover:border-[var(--accent)] transition-colors duration-150 overflow-hidden"
     @click="handleClick"
     @contextmenu.prevent="handleContextMenu"
     @touchstart="handleTouchStart"
@@ -9,31 +9,38 @@
     @touchmove="handleTouchMove"
   >
     <!-- 标题（顶部）-->
-    <div class="h-14 sm:h-16 px-2 pt-2 pb-[0.3rem] flex flex-col gap-0.5">
+    <div class="h-14 sm:h-[76px] px-2 pt-2 pb-1 sm:px-3 sm:pt-3 flex flex-col gap-1">
       <h3
-        class="text-xs font-semibold text-[var(--text-primary)] leading-4 min-h-8 max-h-8 overflow-hidden line-clamp-2 [overflow-wrap:anywhere]"
+        class="text-xs sm:text-sm font-medium text-[var(--text-primary)] leading-4 sm:leading-5"
         :title="displayTitle"
       >
-        {{ displayTitle }}
+        <button
+          type="button"
+          class="archive-open w-full text-left line-clamp-2 [overflow-wrap:anywhere] focus-visible:outline-none"
+          :aria-label="`阅读 ${displayTitle}`"
+          @click.stop="handleClick"
+        >
+          {{ displayTitle }}
+        </button>
       </h3>
       <p
         v-if="displaySubtitle"
-        class="hidden sm:block h-3 text-[10px] leading-3 text-[var(--text-tertiary)] truncate"
+        class="hidden sm:block h-4 text-xs leading-4 text-[var(--text-tertiary)] truncate"
         :title="displaySubtitle"
       >
         {{ displaySubtitle }}
       </p>
-      <div v-else class="hidden sm:block h-3" aria-hidden="true" />
+      <div v-else class="hidden sm:block h-4" aria-hidden="true" />
     </div>
 
     <!-- 封面图片（中间）-->
-    <div class="relative mx-1 aspect-[2/3] bg-[var(--bg-tertiary)] overflow-hidden rounded-sm">
+    <div class="relative mx-2 sm:mx-3 aspect-[2/3] bg-[var(--bg-tertiary)] overflow-hidden rounded-md">
       <div
         v-if="hasNewTag"
-        class="new-triangle-indicator"
-        title="New archive"
+        class="absolute bottom-2 right-2 z-[1] rounded bg-[var(--bg-card)] px-2 py-1 text-[11px] leading-4 font-medium text-[var(--text-primary)]"
+        title="新入库"
       >
-        <span>NEW</span>
+        <span>新入库</span>
       </div>
 
       <!-- 加载状态 -->
@@ -54,6 +61,8 @@
       <!-- 无图标 -->
       <div
         v-else
+        role="img"
+        aria-label="暂无封面"
         class="w-full h-full flex items-center justify-center text-[var(--text-tertiary)]"
       >
         <svg class="w-8 h-8" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -68,40 +77,36 @@
         class="absolute bottom-0 left-0 right-0 h-0.5 bg-black/20"
       >
         <div
-          class="h-full bg-[var(--accent)] transition-all duration-500"
-          :style="{ width: `${progressPercentage * 100}%` }"
+          class="h-full origin-left bg-[var(--accent)] transition-transform duration-300"
+          :style="{ transform: `scaleX(${Math.min(1, Math.max(0, progressPercentage))})` }"
         />
       </div>
     </div>
 
     <!-- 底部：日期 + 标签 -->
-    <div class="px-2 pt-1 pb-2">
+    <div class="px-2 pt-2 pb-2 sm:px-3 sm:pb-3">
       <!-- 日期行 -->
-      <div class="text-[10px] text-[var(--text-tertiary)] mb-1">
+      <div class="text-xs tabular-nums text-[var(--text-tertiary)] mb-1">
         <span class="hidden sm:inline">{{ formatDate(archive.createdAt) }}</span>
-        <span v-if="archive.pageCount" :class="{ 'sm:ml-1.5': true }"><span class="hidden sm:inline">· </span>{{ archive.pageCount }}P</span>
+        <span v-if="archive.pageCount" :class="{ 'sm:ml-1.5': true }"><span class="hidden sm:inline">· </span>{{ archive.pageCount }} 页</span>
       </div>
 
       <!-- 标签行（最多显示3个）-->
       <div v-if="nonSystemTags.length > 0" class="hidden sm:flex flex-wrap gap-0.5">
-        <span
+        <button
           v-for="tag in displayTags"
+          type="button"
           :key="tag.id"
-          class="tag-chip max-w-[80px] truncate rounded-sm px-1.5 py-0 text-[10px] leading-5 transition-opacity hover:opacity-80"
-          :class="getTagClass(tag.namespace)"
+          class="tag-chip relative z-20 max-w-[96px] truncate rounded px-2 py-0 text-xs leading-6 bg-[var(--bg-tertiary)] text-[var(--text-secondary)] transition-colors hover:text-[var(--text-primary)]"
           :title="tagDisplayText(tag)"
           :aria-label="`按标签筛选：${tagDisplayText(tag)}`"
-          role="button"
-          tabindex="0"
           @click.stop="emit('tag-click', tag)"
-          @keydown.enter.stop="emit('tag-click', tag)"
-          @keydown.space.prevent.stop="emit('tag-click', tag)"
         >
           {{ tagDisplayName(tag) }}
-        </span>
+        </button>
         <span
           v-if="hiddenTagCount > 0"
-          class="text-[10px] text-[var(--text-tertiary)] px-0.5 leading-5"
+          class="text-xs text-[var(--text-tertiary)] px-1 leading-6"
         >+{{ hiddenTagCount }}</span>
       </div>
     </div>
@@ -131,6 +136,7 @@ const emit = defineEmits<{
 
 const coverImageUrl = ref<string | null>(null);
 const imageLoading = ref(true);
+let disposed = false;
 const displayTitle = computed(() =>
   archiveDisplayTitle(props.archive, titleDisplayStore.displayTranslatedTitle),
 );
@@ -154,29 +160,17 @@ const nonSystemTags = computed(() => (props.archive.tags || []).filter(tag => !i
 const displayTags = computed(() => nonSystemTags.value.slice(0, 3));
 const hiddenTagCount = computed(() => Math.max(nonSystemTags.value.length - 3, 0));
 
-// 根据 namespace 给标签着色（类似 exhentai）
-const getTagClass = (namespace: string) => {
-  const map: Record<string, string> = {
-    artist: 'bg-purple-500/15 text-purple-400',
-    author: 'bg-purple-500/15 text-purple-400',
-    series: 'bg-blue-500/15 text-blue-400',
-    parody: 'bg-blue-500/15 text-blue-400',
-    character: 'bg-green-500/15 text-green-400',
-    group: 'bg-orange-500/15 text-orange-400',
-    language: 'bg-[var(--bg-tertiary)] text-[var(--text-secondary)]',
-    female: 'bg-pink-500/15 text-pink-400',
-    male: 'bg-cyan-500/15 text-cyan-400',
-  };
-  return map[namespace?.toLowerCase()] || 'bg-[var(--bg-tertiary)] text-[var(--text-secondary)]';
-};
-
 // 加载缩略图
 const loadThumbnail = async () => {
   try {
     imageLoading.value = true;
     const thumbnailUrl = await getArchiveThumbnail(props.archive.id);
+    if (disposed) {
+      URL.revokeObjectURL(thumbnailUrl);
+      return;
+    }
     coverImageUrl.value = thumbnailUrl;
-  } catch (error) {
+  } catch {
     coverImageUrl.value = null;
   } finally {
     imageLoading.value = false;
@@ -184,11 +178,19 @@ const loadThumbnail = async () => {
 };
 
 onMounted(() => { loadThumbnail(); });
-onUnmounted(() => { clearLongPressTimer(); });
+onUnmounted(() => {
+  disposed = true;
+  clearLongPressTimer();
+  releaseThumbnail();
+});
 
-const handleImageError = (event: Event) => {
-  const img = event.target as HTMLImageElement;
-  img.style.display = "none";
+const releaseThumbnail = () => {
+  if (coverImageUrl.value) URL.revokeObjectURL(coverImageUrl.value);
+  coverImageUrl.value = null;
+};
+
+const handleImageError = () => {
+  releaseThumbnail();
 };
 
 const formatDate = (dateString: string) => {
@@ -254,69 +256,22 @@ const clearLongPressTimer = () => {
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
-}
-.tag-chip {
-  display: inline-block;
+  overflow: hidden;
 }
 
-.new-triangle-indicator {
-  --triangle-size: 44px;
-  --new-text-right: 9px;
-  --new-text-bottom: 14px;
-  --new-text-size: 8.5px;
-  position: absolute;
-  right: 0;
-  bottom: 0;
-  width: var(--triangle-size);
-  height: var(--triangle-size);
-  z-index: 10;
-  pointer-events: none;
-}
-
-.new-triangle-indicator::before {
+.archive-open::after {
   content: "";
   position: absolute;
-  right: 0;
-  bottom: 0;
-  width: 100%;
-  height: 100%;
-  background: var(--accent);
-  clip-path: polygon(100% 0, 0 100%, 100% 100%);
-  opacity: 0.96;
-  box-shadow: inset 1px 1px 0 rgba(255, 255, 255, 0.2);
+  inset: 0;
+  z-index: 10;
 }
 
-.new-triangle-indicator > span {
-  position: absolute;
-  right: var(--new-text-right);
-  bottom: var(--new-text-bottom);
-  z-index: 1;
-  color: #fff;
-  font-size: var(--new-text-size);
-  line-height: 1;
-  font-weight: 800;
-  letter-spacing: 0.02em;
-  white-space: nowrap;
-  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
-  transform: rotate(-45deg);
-  transform-origin: bottom right;
+.archive-card:has(.archive-open:focus-visible) {
+  outline: 2px solid var(--accent-ink);
+  outline-offset: 3px;
 }
 
-@media (max-width: 768px) {
-  .new-triangle-indicator {
-    --triangle-size: 36px;
-    --new-text-right: 7px;
-    --new-text-bottom: 11px;
-    --new-text-size: 7.2px;
-  }
-}
-
-@media (max-width: 480px) {
-  .new-triangle-indicator {
-    --triangle-size: 32px;
-    --new-text-right: 6px;
-    --new-text-bottom: 9px;
-    --new-text-size: 6.6px;
-  }
+.tag-chip {
+  display: inline-block;
 }
 </style>

@@ -3668,7 +3668,7 @@ dependencies = [
 
 [[package]]
 name = "otamoryx-server"
-version = "0.1.0+20261130.3"
+version = "0.1.0+20261130.4"
 dependencies = [
  "anyhow",
  "argon2",

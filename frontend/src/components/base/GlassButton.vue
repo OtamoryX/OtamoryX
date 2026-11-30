@@ -1,12 +1,12 @@
 <template>
   <button
     :type="type"
-    :disabled="disabled"
+    :disabled="disabled || loading"
+    :aria-busy="loading || undefined"
     :class="[
-      'glass-button relative overflow-hidden font-medium transition-all duration-200',
+      'glass-button relative overflow-hidden font-medium',
       'focus:outline-none focus:ring-2 focus:ring-[var(--accent)]/40',
       'disabled:opacity-50 disabled:cursor-not-allowed',
-      'active:scale-95',
       sizeClasses,
       variantClasses,
       radiusClasses,

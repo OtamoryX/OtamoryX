@@ -1,0 +1,91 @@
+// @vitest-environment jsdom
+
+import { flushPromises, mount } from "@vue/test-utils";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import ArchiveThumbnailCard from "./ArchiveThumbnailCard.vue";
+import type { Archive } from "@/types/api";
+
+const mocks = vi.hoisted(() => ({ getArchiveThumbnail: vi.fn() }));
+vi.mock("@/utils/api", () => mocks);
+vi.mock("@/stores/titleDisplay", () => ({
+  useTitleDisplayStore: () => ({ displayTranslatedTitle: false }),
+}));
+
+const archive: Archive = {
+  id: "sample-mountain-journal",
+  title: "山间手记 第一卷",
+  path: "/samples/mountain-journal.cbz",
+  pageCount: 48,
+  fileSize: 8704000,
+  hash: "sample-hash",
+  createdAt: "2026-11-20T08:00:00Z",
+  updatedAt: "2026-11-20T08:00:00Z",
+  tags: [
+    { id: "tag-nature", namespace: "genre", name: "nature", localizedName: "自然" },
+    { id: "tag-new", namespace: "system", name: "new" },
+  ],
+};
+
+const revokeObjectURL = vi.fn();
+
+beforeEach(() => {
+  mocks.getArchiveThumbnail.mockResolvedValue("blob:sample-cover");
+  vi.stubGlobal("URL", { revokeObjectURL });
+});
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.clearAllMocks();
+});
+
+describe("ArchiveThumbnailCard accessible interactions", () => {
+  it("provides a named native button for opening the book", async () => {
+    const wrapper = mount(ArchiveThumbnailCard, { props: { archive } });
+    const open = wrapper.get('button[aria-label="阅读 山间手记 第一卷"]');
+    await open.trigger("click");
+    expect(wrapper.emitted("click")).toHaveLength(1);
+    wrapper.unmount();
+  });
+
+  it("keeps tag filtering separate from opening the book", async () => {
+    const wrapper = mount(ArchiveThumbnailCard, { props: { archive } });
+    await wrapper.get('button[aria-label="按标签筛选：题材:自然"]').trigger("click");
+    expect(wrapper.emitted("tag-click")?.[0]).toEqual([archive.tags[0]]);
+    expect(wrapper.emitted("click")).toBeUndefined();
+    wrapper.unmount();
+  });
+
+  it("uses a readable new-item label without listing the system tag", () => {
+    const wrapper = mount(ArchiveThumbnailCard, { props: { archive } });
+    expect(wrapper.text()).toContain("新入库");
+    expect(wrapper.text()).not.toContain("NEW");
+    expect(wrapper.findAll(".tag-chip")).toHaveLength(1);
+    wrapper.unmount();
+  });
+
+  it("shows a fallback after a broken image and releases its blob", async () => {
+    const wrapper = mount(ArchiveThumbnailCard, { props: { archive } });
+    await flushPromises();
+    await wrapper.get("img").trigger("error");
+    expect(wrapper.find("img").exists()).toBe(false);
+    expect(wrapper.find('[aria-label="暂无封面"]').exists()).toBe(true);
+    expect(revokeObjectURL).toHaveBeenCalledWith("blob:sample-cover");
+    wrapper.unmount();
+  });
+
+  it("releases the thumbnail on unmount", async () => {
+    const wrapper = mount(ArchiveThumbnailCard, { props: { archive } });
+    await flushPromises();
+    wrapper.unmount();
+    expect(revokeObjectURL).toHaveBeenCalledWith("blob:sample-cover");
+  });
+
+  it("releases a thumbnail that resolves after unmount", async () => {
+    let resolve!: (value: string) => void;
+    mocks.getArchiveThumbnail.mockReturnValue(new Promise<string>((done) => { resolve = done; }));
+    const wrapper = mount(ArchiveThumbnailCard, { props: { archive } });
+    wrapper.unmount();
+    resolve("blob:late-cover");
+    await flushPromises();
+    expect(revokeObjectURL).toHaveBeenCalledWith("blob:late-cover");
+  });
+});

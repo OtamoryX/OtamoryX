@@ -1,20 +1,21 @@
 <template>
   <div
-    class="fixed bottom-0 left-0 right-0 z-40 md:hidden bg-[#1b1b2f] border-t border-[#2d2d44] pb-[env(safe-area-inset-bottom,0px)]"
+    class="fixed bottom-0 left-0 right-0 z-40 md:hidden bg-[var(--bg-primary)] border-t border-[var(--border)] pb-[env(safe-area-inset-bottom,0px)]"
     style="height: calc(env(safe-area-inset-bottom, 0px) + 52px)"
   >
     <div
-      class="h-[52px] overflow-x-auto overflow-y-hidden flex items-center px-2 gap-1.5 scrollbar-hide"
+      class="h-[52px] overflow-x-auto overflow-y-hidden flex items-center px-4 gap-2 scrollbar-hide"
     >
       <!-- 全部标签 -->
       <button
         :class="[
-          'flex-shrink-0 max-w-32 truncate px-3 h-10 rounded text-xs font-medium transition-colors duration-150',
+          'flex-shrink-0 max-w-32 truncate px-3 h-10 rounded-lg text-xs font-medium transition-colors duration-150',
           !selectedCategoryId
-            ? 'bg-[#7b68ee] text-white'
-            : 'bg-[#2d2d44] text-[#a0a0a0] hover:text-white hover:bg-[#3d3d5c]',
+            ? 'bg-[var(--bg-tertiary)] text-[var(--text-primary)] ring-1 ring-inset ring-[var(--border)]'
+            : 'bg-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--border)]',
         ]"
         style="min-width: 64px"
+        :aria-pressed="!selectedCategoryId"
         @click="selectCategory(null)"
       >
         全部
@@ -25,12 +26,13 @@
         v-for="category in categories"
         :key="category.id"
         :class="[
-          'flex-shrink-0 max-w-32 truncate px-3 h-10 rounded text-xs font-medium transition-colors duration-150',
+          'flex-shrink-0 max-w-32 truncate px-3 h-10 rounded-lg text-xs font-medium transition-colors duration-150',
           selectedCategoryId === category.id
-            ? 'bg-[#7b68ee] text-white'
-            : 'bg-[#2d2d44] text-[#a0a0a0] hover:text-white hover:bg-[#3d3d5c]',
+            ? 'bg-[var(--bg-tertiary)] text-[var(--text-primary)] ring-1 ring-inset ring-[var(--border)]'
+            : 'bg-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--border)]',
         ]"
         style="min-width: 64px"
+        :aria-pressed="selectedCategoryId === category.id"
         @click="selectCategory(category.id)"
       >
         {{ category.name }}
@@ -38,7 +40,9 @@
 
       <!-- 创建按钮 -->
       <button
-        class="flex-shrink-0 w-10 h-10 rounded bg-[#2d2d44] text-[#a0a0a0] hover:text-white hover:bg-[#3d3d5c] transition-colors flex items-center justify-center"
+        class="flex-shrink-0 w-10 h-10 rounded bg-[var(--bg-tertiary)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--border)] transition-colors flex items-center justify-center"
+        type="button"
+        aria-label="创建分类"
         @click="createCategory"
       >
         <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -57,7 +61,7 @@ interface Props {
   selectedCategoryId?: string | null;
 }
 
-const props = defineProps<Props>();
+defineProps<Props>();
 
 const emit = defineEmits<{
   "select-category": [categoryId: string | null];

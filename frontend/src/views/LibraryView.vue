@@ -33,8 +33,7 @@
     <!-- 主内容区 -->
     <main
       :class="[
-        'pt-14 pb-[calc(env(safe-area-inset-bottom,0px)+4rem)] md:pt-14 md:pb-4 transition-all',
-        showAdvancedSearch ? 'md:pt-44' : '',
+        'pt-14 pb-[calc(env(safe-area-inset-bottom,0px)+4rem)] md:pt-14 md:pb-4',
       ]"
     >
       <div class="mx-auto w-full max-w-[1440px]">
@@ -64,7 +63,7 @@
           <!-- 搜索词 chip -->
           <span
             v-if="searchQuery"
-            class="inline-flex items-center gap-1 flex-shrink-0 px-2.5 py-1 rounded-full text-xs bg-[var(--accent)]/20 text-[var(--accent)] border border-[var(--accent)]/30"
+            class="inline-flex items-center gap-1 flex-shrink-0 px-2.5 py-1 rounded-full text-xs bg-[var(--accent)]/20 text-[var(--accent-ink)] border border-[var(--accent)]/30"
           >
             <svg
               class="w-3 h-3"
@@ -93,7 +92,7 @@
           </span>
           <span
             v-if="advancedFilters.themeIds?.length"
-            class="inline-flex items-center gap-1 flex-shrink-0 px-2.5 py-1 rounded-full text-xs bg-[var(--accent)]/15 text-[var(--accent)] border border-[var(--accent)]/30"
+            class="inline-flex items-center gap-1 flex-shrink-0 px-2.5 py-1 rounded-full text-xs bg-[var(--accent)]/15 text-[var(--accent-ink)] border border-[var(--accent)]/30"
             :title="selectedThemeLabel ? `主题：${selectedThemeLabel}` : '主题筛选'"
           >
             主题<span v-if="selectedThemeLabel" class="max-w-[12rem] truncate">：{{ selectedThemeLabel }}</span>
@@ -202,7 +201,7 @@
             <p>尚未发现可展示的合集。</p>
             <button
               v-if="authStore.isAdmin"
-              class="mt-3 text-[var(--accent)] hover:underline"
+              class="mt-3 text-[var(--accent-ink)] hover:underline"
               :disabled="collectionsPreviewLoading"
               @click="handlePreviewCollections"
             >
@@ -376,7 +375,7 @@
           </div>
           <div
             v-else
-            class="mx-auto grid max-w-7xl grid-cols-3 gap-2 px-3 pb-4 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6"
+            class="mx-auto grid max-w-7xl grid-cols-3 gap-2 px-4 pb-4 sm:gap-3 sm:px-6 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6"
           >
             <VersionGroupCard
               v-for="group in versionGroups"
@@ -391,7 +390,7 @@
 
         <div v-else>
           <!-- 信息栏：当前分类 + 漫画数量 -->
-          <div class="flex items-center justify-between px-4 py-2">
+          <div class="flex items-center justify-between px-4 pb-3 pt-5 sm:px-6 sm:pt-6">
             <h2 class="text-sm font-medium text-[var(--text-primary)]">
               {{ currentCategoryName }}
             </h2>
@@ -463,7 +462,7 @@
           <!-- 漫画网格 -->
           <div
             v-else
-            class="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 xl:grid-cols-7 2xl:grid-cols-8 gap-2 px-3 pb-4"
+            class="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 xl:grid-cols-7 2xl:grid-cols-8 gap-2 px-4 pb-4 sm:gap-3 sm:px-6"
           >
             <ArchiveThumbnailCard
               v-for="archive in archives"
@@ -797,6 +796,7 @@
 </template>
 
 <script setup lang="ts">
+import { getScrollBehavior } from "@/utils/motion";
 import {
   ref,
   computed,
@@ -2057,13 +2057,13 @@ const goToPage = async (page: number) => {
   if (page >= 1 && page <= totalPages.value) {
     currentPage.value = page;
     await refetch();
-    window.scrollTo({ top: 0, behavior: "smooth" });
+    window.scrollTo({ top: 0, behavior: getScrollBehavior() });
   }
 };
 const goToCollectionPage = (page: number) => {
   if (page < 1 || page > collectionTotalPages.value) return;
   collectionPage.value = page;
-  window.scrollTo({ top: 0, behavior: "smooth" });
+  window.scrollTo({ top: 0, behavior: getScrollBehavior() });
 };
 
 // 分类模态框

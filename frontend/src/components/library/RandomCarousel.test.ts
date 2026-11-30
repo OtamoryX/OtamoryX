@@ -176,7 +176,7 @@ describe("RandomCarousel impressions", () => {
     const [observer] = FakeIntersectionObserver.instances.slice(-1);
     observer.trigger([4]);
     observer.trigger([5], true);
-    const refresh = wrapper.get('button[title="刷新"]');
+    const refresh = wrapper.get('[aria-label="换一批随机精选"]');
     await Promise.all([refresh.trigger("click"), refresh.trigger("click")]);
     expect(apiMocks.reportRandomRecommendationImpressions.mock.calls).toEqual([["session-1", [4, 5]]]);
     expect(apiMocks.getRandomArchiveSession).toHaveBeenCalledTimes(1);
@@ -252,6 +252,84 @@ describe("RandomCarousel impressions", () => {
     expect(apiMocks.reportRandomRecommendationImpressions).toHaveBeenCalledTimes(1);
     await vi.advanceTimersByTimeAsync(3000);
     expect(apiMocks.reportRandomRecommendationImpressions).toHaveBeenCalledTimes(1);
+  });
+
+  it("exposes the shelf collapse state and restores the controls", async () => {
+    const wrapper = mountCarousel();
+    await flushPromises();
+
+    const toggle = wrapper.get('[aria-controls="random-shelf-content"]');
+    expect(toggle.attributes("aria-expanded")).toBe("true");
+    expect(wrapper.find('#random-shelf-content').exists()).toBe(true);
+    expect(wrapper.get('[aria-label="换一批随机精选"]').text()).toContain("换一批");
+
+    await toggle.trigger("click");
+    expect(toggle.attributes("aria-expanded")).toBe("false");
+    expect(wrapper.find('#random-shelf-content').exists()).toBe(false);
+    expect(wrapper.find('[aria-label="换一批随机精选"]').exists()).toBe(false);
+
+    await toggle.trigger("click");
+    expect(toggle.attributes("aria-expanded")).toBe("true");
+    expect(wrapper.find('#random-shelf-content').exists()).toBe(true);
+    wrapper.unmount();
+  });
+
+  it("offers recovery instead of an empty shelf after a request failure", async () => {
+    apiMocks.getRandomArchiveSession.mockRejectedValue(new Error("Sample unavailable"));
+    const wrapper = mountCarousel();
+    await vi.waitFor(() => expect(wrapper.text()).toContain("精选加载失败"), { timeout: 3000 });
+    expect(wrapper.text()).not.toContain("暂无随机漫画");
+
+    apiMocks.getRandomArchiveSession.mockResolvedValue(session);
+    Object.defineProperty(wrapper.get(".carousel-scroll").element, "scrollTo", { value: vi.fn() });
+    await wrapper.get('#random-shelf-content button').trigger("click");
+    await vi.waitFor(() => expect(wrapper.findAll(".carousel-item")).toHaveLength(6));
+    expect(wrapper.text()).not.toContain("精选加载失败");
+    wrapper.unmount();
+  });
+
+  it("keeps refresh-failure recovery outside the horizontal shelf while retaining cached books", async () => {
+    const wrapper = mountCarousel();
+    await flushPromises();
+    expect(wrapper.findAll(".carousel-item")).toHaveLength(6);
+    Object.defineProperty(wrapper.get(".carousel-scroll").element, "scrollTo", { value: vi.fn() });
+
+    apiMocks.getRandomArchiveSession.mockRejectedValue(new Error("Sample refresh unavailable"));
+    await wrapper.get('[aria-label="换一批随机精选"]').trigger("click");
+    await vi.waitFor(() => expect(wrapper.find('[role="status"]').exists()).toBe(true), { timeout: 3000 });
+    expect(wrapper.findAll(".carousel-item")).toHaveLength(6);
+    expect(wrapper.find('.carousel-scroll [role="status"]').exists()).toBe(false);
+
+    apiMocks.getRandomArchiveSession.mockResolvedValue(session);
+    await wrapper.get('[role="status"] button').trigger("click");
+    await vi.waitFor(() => expect(wrapper.find('[role="status"]').exists()).toBe(false));
+    wrapper.unmount();
+  });
+
+  it.each([false, true])("scrolls the existing shelf with reduced-motion preference %s and correct end states", async (reduced) => {
+    vi.stubGlobal("matchMedia", vi.fn().mockReturnValue({ matches: reduced }));
+    const wrapper = mountCarousel();
+    await flushPromises();
+    const shelf = wrapper.get('[aria-label="随机精选书架"]');
+    const root = shelf.element as HTMLElement;
+    const scrollBy = vi.fn();
+    Object.defineProperties(root, {
+      clientWidth: { configurable: true, value: 600 },
+      scrollWidth: { configurable: true, value: 1200 },
+      scrollLeft: { configurable: true, writable: true, value: 0 },
+      scrollBy: { value: scrollBy },
+    });
+    await shelf.trigger("scroll");
+    expect(wrapper.get('[aria-label="上一组精选"]').attributes("disabled")).toBeDefined();
+    expect(wrapper.get('[aria-label="下一组精选"]').attributes("disabled")).toBeUndefined();
+    await wrapper.get('[aria-label="下一组精选"]').trigger("click");
+    expect(scrollBy).toHaveBeenCalledWith({ left: 600, behavior: reduced ? "auto" : "smooth" });
+    root.scrollLeft = 600;
+    await shelf.trigger("scroll");
+    expect(wrapper.get('[aria-label="下一组精选"]').attributes("disabled")).toBeDefined();
+    await shelf.trigger("keydown", { key: "ArrowLeft" });
+    expect(scrollBy).toHaveBeenLastCalledWith({ left: -600, behavior: reduced ? "auto" : "smooth" });
+    wrapper.unmount();
   });
 
   it("does not report when the carousel stays on the first screen", async () => {

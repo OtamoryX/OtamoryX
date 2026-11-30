@@ -1,57 +1,88 @@
 @import 'tailwindcss';
 
-/* CSS Variables - Theme System (LANraragi-inspired) */
+/* Quiet shelves: covers carry the color, chrome uses one neutral ramp. */
 :root {
-  --bg-primary: #f2f2f2;
-  --bg-secondary: #e8e8e8;
-  --bg-tertiary: #dcdcdc;
+  color-scheme: light;
+  --motion-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --motion-fast: 140ms;
+  --motion-enter: 240ms;
+  --motion-exit: 160ms;
+  --bg-primary: #fafafa;
+  --bg-secondary: #f3f4f5;
+  --bg-tertiary: #e9ebee;
   --bg-card: #ffffff;
-  --text-primary: #2c2c2c;
-  --text-secondary: #666666;
-  --text-tertiary: #999999;
-  --border: #d0d0d0;
-  --accent: #4a67c5;
-  --accent-hover: #3a54a8;
-  --shadow: rgba(0, 0, 0, 0.08);
-  --header-bg: #1b1b2f;
-  --header-text: #e0e0e0;
+  --text-primary: #242830;
+  --text-secondary: #555d69;
+  --text-tertiary: #626975;
+  --border: #dce0e5;
+  --accent: #3f5fb6;
+  --accent-ink: #3f5fb6;
+  --accent-hover: #304e9d;
+  --error-ink: #b4232c;
+  --shadow: rgba(20, 24, 32, 0.06);
+  --header-bg: #22262d;
+  --header-text: #f1f3f5;
+  --header-muted: #b4bbc6;
+  --header-border: #383e48;
+  --header-hover: #343b46;
 }
 
 [data-theme="dark"] {
-  --bg-primary: #1a1a2e;
-  --bg-secondary: #16162a;
-  --bg-tertiary: #222240;
-  --bg-card: #1e1e3a;
-  --text-primary: #e0e0e0;
-  --text-secondary: #a0a0a0;
-  --text-tertiary: #707070;
-  --border: #2d2d44;
-  --accent: #5b7bd5;
-  --accent-hover: #7b93e5;
-  --shadow: rgba(0, 0, 0, 0.25);
-  --header-bg: #0f0f1f;
-  --header-text: #e0e0e0;
+  color-scheme: dark;
+  --bg-primary: #1b1e23;
+  --bg-secondary: #16181c;
+  --bg-tertiary: #2b3038;
+  --bg-card: #20242a;
+  --text-primary: #e9ecf0;
+  --text-secondary: #b1b8c3;
+  --text-tertiary: #989fac;
+  --border: #363d48;
+  --accent: #4b68bd;
+  --accent-ink: #a9bff9;
+  --accent-hover: #3e5aab;
+  --error-ink: #f49da1;
+  --shadow: rgba(0, 0, 0, 0.2);
+  --header-bg: #171a1f;
+  --header-text: #e9ecf0;
+  --header-muted: #b1b8c3;
+  --header-border: #363d48;
+  --header-hover: #2b3038;
 }
 
-/* Base Styles */
 body {
   margin: 0;
   padding: 0;
-  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Roboto', 'Oxygen',
-    'Ubuntu', 'Cantarell', 'Fira Sans', 'Droid Sans', 'Helvetica Neue',
-    sans-serif;
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC',
+    'Microsoft YaHei', 'Noto Sans CJK SC', 'Roboto', 'Helvetica Neue', sans-serif;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   background-color: var(--bg-secondary);
   color: var(--text-primary);
-  transition: background-color 0.2s ease, color 0.2s ease;
+  transition: background-color 0.15s ease, color 0.15s ease;
 }
 
 #app {
   min-height: 100vh;
 }
 
-/* Scrollbar styling */
+button, input, select, textarea, a {
+  -webkit-tap-highlight-color: transparent;
+}
+
+input, textarea {
+  caret-color: var(--accent);
+}
+
+:where(button, a, input, select, textarea, [tabindex]):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+
+::selection {
+  background-color: var(--accent);
+  color: #ffffff;
+}
+
 ::-webkit-scrollbar {
   width: 8px;
   height: 8px;
@@ -68,4 +99,33 @@ body {
 
 ::-webkit-scrollbar-thumb:hover {
   background: var(--text-tertiary);
+}
+
+/* Feedback never shifts a control's layout or moves a hover target. */
+:where(button, .app-header nav a) {
+  transition-property: background-color, border-color, color, opacity, box-shadow, scale;
+  transition-duration: var(--motion-fast);
+  transition-timing-function: var(--motion-ease);
+}
+
+:where(button:not(.archive-open):not(:disabled):not([aria-disabled="true"]):not([aria-busy="true"]), .app-header nav a):active {
+  scale: 0.98;
+  transition-duration: 80ms;
+}
+
+:where(input, select, textarea) {
+  transition-property: background-color, border-color, color, box-shadow;
+  transition-duration: var(--motion-fast);
+  transition-timing-function: var(--motion-ease);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-property: background-color, border-color, color, opacity, box-shadow !important;
+    transition-duration: 80ms !important;
+    scroll-behavior: auto !important;
+  }
+  :where(button, .app-header nav a):active { scale: 1; }
 }

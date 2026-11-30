@@ -5,7 +5,7 @@
         <GlassCard size="sm" radius="lg">
           <div class="flex items-start justify-between gap-4">
             <div>
-              <h1 class="text-2xl font-bold text-[var(--text-primary)]">
+              <h1 class="text-2xl font-medium text-[var(--text-primary)]">
                 {{ pageTitle }}
               </h1>
               <p class="mt-1 text-sm text-[var(--text-secondary)]">
@@ -556,6 +556,7 @@
 </template>
 
 <script setup lang="ts">
+import { getScrollBehavior } from "@/utils/motion";
 import { computed, nextTick, onMounted, ref, watch } from "vue";
 import { useQuery, useQueryClient } from "@tanstack/vue-query";
 import {
@@ -848,7 +849,7 @@ const openJevSettings = async () => {
   await nextTick();
   document
     .getElementById("ai-jev-settings")
-    ?.scrollIntoView?.({ behavior: "smooth", block: "start" });
+    ?.scrollIntoView?.({ behavior: getScrollBehavior(), block: "start" });
 };
 
 watch(
@@ -3552,8 +3553,8 @@ onBeforeRouteLeave(async () => await confirmUnsavedSettings());
 .settings-panel-enter-active,
 .settings-panel-leave-active {
   transition:
-    opacity 180ms ease,
-    transform 180ms ease;
+    opacity var(--motion-exit) var(--motion-ease),
+    transform var(--motion-exit) var(--motion-ease);
 }
 
 .settings-panel-enter-from {
@@ -3568,8 +3569,10 @@ onBeforeRouteLeave(async () => await confirmUnsavedSettings());
 
 @media (prefers-reduced-motion: reduce) {
   .settings-panel-enter-active,
-  .settings-panel-leave-active {
-    transition: none;
+  .settings-panel-leave-active,
+  .settings-panel-enter-from,
+  .settings-panel-leave-to {
+    transform: none;
   }
 }
 </style>

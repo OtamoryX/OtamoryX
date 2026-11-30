@@ -1,10 +1,12 @@
 <template>
-  <div class="carousel-section border-b border-[var(--border)]">
+  <div class="carousel-section border-b border-[var(--border)] bg-[var(--bg-primary)]">
     <!-- 标题行 + 收起按钮 -->
-    <div class="flex items-center justify-between px-3 py-1.5 bg-[var(--bg-primary)]">
+    <div class="flex items-center justify-between px-4 py-2 sm:px-6">
       <div class="flex items-center gap-2">
         <button
-          class="flex items-center text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors"
+          class="flex min-h-9 items-center text-sm font-medium text-[var(--text-primary)] hover:text-[var(--text-primary)] transition-colors"
+          :aria-expanded="!isCollapsed"
+          aria-controls="random-shelf-content"
           @click="toggleCollapse"
         >
           <svg
@@ -21,15 +23,24 @@
       </div>
 
       <div class="flex items-center gap-1">
+        <template v-if="!isCollapsed && (canScrollLeft || canScrollRight)">
+          <button type="button" aria-label="上一组精选" :disabled="!canScrollLeft" class="flex h-8 w-8 items-center justify-center rounded-lg text-[var(--text-secondary)] hover:bg-[var(--bg-tertiary)] disabled:opacity-30" @click="scrollShelf(-1)">
+            <svg class="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M15 19l-7-7 7-7" /></svg>
+          </button>
+          <button type="button" aria-label="下一组精选" :disabled="!canScrollRight" class="flex h-8 w-8 items-center justify-center rounded-lg text-[var(--text-secondary)] hover:bg-[var(--bg-tertiary)] disabled:opacity-30" @click="scrollShelf(1)">
+            <svg class="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M9 5l7 7-7 7" /></svg>
+          </button>
+        </template>
         <button
           v-if="!isCollapsed"
-          class="p-1 rounded text-[var(--text-tertiary)] hover:text-[var(--accent)] transition-colors"
-          title="刷新"
+          class="flex min-h-9 items-center gap-2 rounded-lg px-3 text-xs text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-tertiary)] hover:text-[var(--text-primary)] disabled:opacity-50"
+          title="换一批"
+          aria-label="换一批随机精选"
           :disabled="isRefreshing"
           @click="handleRefresh"
         >
           <svg
-            class="w-3.5 h-3.5 transition-transform duration-700"
+            class="w-3.5 h-3.5"
             :class="{ 'animate-spin': isRefreshing }"
             fill="none"
             stroke="currentColor"
@@ -42,13 +53,19 @@
               d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"
             />
           </svg>
+          <span>换一批</span>
         </button>
       </div>
     </div>
 
     <!-- 展开内容 -->
-    <div v-if="!isCollapsed" class="px-3 pb-2">
-      <div ref="carouselScroll" class="carousel-scroll pb-0.5">
+    <Transition name="shelf-reveal">
+    <div v-if="!isCollapsed" id="random-shelf-content" class="px-4 pb-4 sm:px-6 sm:pb-6">
+      <div v-if="!isLoading && error" role="status" class="flex items-center gap-3 pb-3 text-sm text-[var(--text-secondary)]">
+        <span>精选加载失败</span>
+        <button type="button" class="min-h-9 rounded px-2 text-[var(--accent-ink)] hover:underline disabled:opacity-50" :disabled="isRefreshing" @click="handleRefresh">重试</button>
+      </div>
+      <div ref="carouselScroll" class="carousel-scroll pb-0.5" role="region" aria-label="随机精选书架" :tabindex="canScrollLeft || canScrollRight ? 0 : -1" @scroll.passive="updateScrollBounds" @keydown.left.self.prevent="scrollShelf(-1)" @keydown.right.self.prevent="scrollShelf(1)">
         <!-- 加载骨架 -->
         <template v-if="isLoading">
           <div
@@ -74,14 +91,12 @@
           </div>
         </template>
 
-        <div
-          v-if="!isLoading && archives.length === 0"
-          class="text-xs text-[var(--text-tertiary)] py-8"
-        >
+        <div v-if="!isLoading && !error && archives.length === 0" class="py-8 text-sm text-[var(--text-secondary)]">
           暂无随机漫画
         </div>
       </div>
     </div>
+    </Transition>
   </div>
 </template>
 
@@ -95,6 +110,7 @@ import {
 import { useLibraryStore } from '@/stores/library'
 import ArchiveThumbnailCard from '@/components/ArchiveThumbnailCard.vue'
 import type { Archive } from '@/types/api'
+import { getScrollBehavior } from '@/utils/motion'
 
 interface Props {
   categoryId?: string
@@ -126,7 +142,7 @@ const isRefreshing = ref(false)
 const isCollapsed = ref(!libraryStore.showCarousel)
 const carouselScroll = ref<HTMLElement | null>(null)
 
-const { data, isLoading } = useQuery({
+const { data, isLoading, error } = useQuery({
   queryKey: computed(() => [
     'randomArchives',
     props.categoryId,
@@ -158,6 +174,32 @@ const { data, isLoading } = useQuery({
 })
 
 const archives = computed(() => data.value?.archives || [])
+
+const canScrollLeft = ref(false)
+const canScrollRight = ref(false)
+let shelfResizeObserver: ResizeObserver | null = null
+const updateScrollBounds = () => {
+  const root = carouselScroll.value
+  canScrollLeft.value = Boolean(root && root.scrollLeft > 2)
+  canScrollRight.value = Boolean(root && root.scrollLeft + root.clientWidth < root.scrollWidth - 2)
+}
+const scrollShelf = (direction: number) => {
+  const root = carouselScroll.value
+  if (!root) return
+  const gap = Number.parseFloat(getComputedStyle(root).columnGap) || 0
+  root.scrollBy({ left: direction * (root.clientWidth + gap), behavior: getScrollBehavior() })
+}
+watch([carouselScroll, archives], () => {
+  shelfResizeObserver?.disconnect()
+  shelfResizeObserver = null
+  updateScrollBounds()
+  if (carouselScroll.value && typeof ResizeObserver !== 'undefined') {
+    shelfResizeObserver = new ResizeObserver(updateScrollBounds)
+    shelfResizeObserver.observe(carouselScroll.value)
+  }
+}, { flush: 'post' })
+onBeforeUnmount(() => shelfResizeObserver?.disconnect())
+
 
 // The backend assumes the first three slots are seen; any other slots require observation.
 const IMPRESSION_DEBOUNCE_MS = 400
@@ -320,6 +362,10 @@ const handleRefresh = async () => {
 </script>
 
 <style scoped>
+.shelf-reveal-enter-active { transition: opacity var(--motion-enter) var(--motion-ease); }
+.shelf-reveal-leave-active { transition: opacity var(--motion-exit) ease; }
+.shelf-reveal-enter-from, .shelf-reveal-leave-to { opacity: 0; }
+
 .carousel-scroll {
   --cols: 3;
   --gap: 0.5rem;
@@ -343,6 +389,7 @@ const handleRefresh = async () => {
 
 @media (min-width: 640px) {
   .carousel-scroll {
+    --gap: 0.75rem;
     --cols: 4;
   }
 }

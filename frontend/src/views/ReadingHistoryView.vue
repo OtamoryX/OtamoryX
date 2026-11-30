@@ -3,7 +3,7 @@
     <main class="mx-auto w-full max-w-5xl px-3 pb-10 pt-6 sm:px-6 lg:px-8">
       <header class="mb-5 flex items-center justify-between gap-3">
         <div class="min-w-0">
-          <h1 class="truncate text-xl font-semibold text-[var(--text-primary)] sm:text-2xl">
+          <h1 class="truncate text-xl font-medium text-[var(--text-primary)] sm:text-2xl">
             阅读记录
           </h1>
         </div>
@@ -59,7 +59,7 @@
           v-for="item in historyItems"
           :key="item.archiveId"
           type="button"
-          class="group flex w-full items-center gap-3 rounded border border-[var(--border)] bg-[var(--bg-card)] p-2.5 text-left transition-colors hover:border-[var(--accent)] sm:gap-4 sm:p-3"
+          class="group flex w-full items-center gap-3 rounded border border-[var(--border)] bg-[var(--bg-card)] p-3 text-left transition-colors hover:border-[var(--accent)] sm:gap-4 sm:p-3"
           :aria-label="`继续阅读 ${displayTitle(item)}`"
           @click="continueReading(item.archiveId)"
         >
@@ -92,7 +92,7 @@
                 class="shrink-0 rounded-sm px-1.5 py-0.5 text-[11px]"
                 :class="item.status === 'read'
                   ? 'bg-emerald-500/10 text-emerald-500'
-                  : 'bg-[var(--accent)]/10 text-[var(--accent)]'"
+                  : 'bg-[var(--accent)]/10 text-[var(--accent-ink)]'"
               >
                 {{ item.status === "read" ? "已读" : "阅读中" }}
               </span>
@@ -103,11 +103,11 @@
               <span class="shrink-0">{{ progressPercent(item) }}%</span>
             </div>
             <div class="mt-1.5 h-1 overflow-hidden rounded-full bg-[var(--bg-tertiary)]">
-              <div class="h-full rounded-full bg-[var(--accent)] transition-all" :style="{ width: `${progressPercent(item)}%` }" />
+              <div class="h-full origin-left rounded-full bg-[var(--accent)] transition-transform" :style="{ transform: `scaleX(${progressPercent(item) / 100})` }" />
             </div>
             <div class="mt-2 flex items-center justify-between gap-2 text-[11px] text-[var(--text-tertiary)]">
               <span class="truncate">{{ formatTime(item.lastReadAt) }}</span>
-              <span class="shrink-0 text-[var(--accent)] transition-colors group-hover:text-[var(--accent-hover)]">继续阅读 →</span>
+              <span class="shrink-0 text-[var(--accent-ink)] transition-colors group-hover:text-[var(--text-primary)]">继续阅读 →</span>
             </div>
           </div>
         </button>

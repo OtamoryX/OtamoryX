@@ -1,13 +1,6 @@
 <template>
   <teleport to="body">
-    <transition
-      enter-active-class="transition-all duration-200 ease-out"
-      enter-from-class="opacity-0"
-      enter-to-class="opacity-100"
-      leave-active-class="transition-all duration-200 ease-in"
-      leave-from-class="opacity-100"
-      leave-to-class="opacity-0"
-    >
+    <transition name="modal">
       <div
         v-if="show"
         class="fixed inset-0 flex items-center justify-center p-4 sm:p-6"
@@ -16,14 +9,6 @@
       >
         <div class="absolute inset-0 bg-black/60 backdrop-blur-sm" />
 
-        <transition
-          enter-active-class="transition-all duration-200 ease-out"
-          enter-from-class="opacity-0 scale-95 translate-y-4"
-          enter-to-class="opacity-100 scale-100 translate-y-0"
-          leave-active-class="transition-all duration-200 ease-in"
-          leave-from-class="opacity-100 scale-100 translate-y-0"
-          leave-to-class="opacity-0 scale-95 translate-y-4"
-        >
           <div
             v-if="show"
             ref="modalPanel"
@@ -32,7 +17,7 @@
             aria-modal="true"
             :aria-label="title"
             :class="[
-              'relative bg-[var(--bg-card)] border border-[var(--border)] rounded-xl shadow-2xl flex flex-col overflow-hidden',
+              'modal-surface relative bg-[var(--bg-card)] border border-[var(--border)] rounded-xl shadow-2xl flex flex-col overflow-hidden',
               widthClass,
               maxHeightClass,
             ]"
@@ -90,7 +75,6 @@
               <slot name="footer" :onClose="handleClose" />
             </div>
           </div>
-        </transition>
       </div>
     </transition>
   </teleport>
@@ -226,5 +210,15 @@ onUnmounted(() => {
 <style scoped>
 .modal-body {
   overflow-y: auto;
+}
+
+.modal-enter-active { transition: opacity var(--motion-enter) var(--motion-ease); }
+.modal-leave-active { transition: opacity var(--motion-exit) ease; }
+.modal-enter-active .modal-surface { transition: transform var(--motion-enter) var(--motion-ease); }
+.modal-leave-active .modal-surface { transition: transform var(--motion-exit) ease; }
+.modal-enter-from, .modal-leave-to { opacity: 0; }
+.modal-enter-from .modal-surface, .modal-leave-to .modal-surface { transform: translateY(8px) scale(0.985); }
+@media (prefers-reduced-motion: reduce) {
+  .modal-enter-from .modal-surface, .modal-leave-to .modal-surface { transform: none; }
 }
 </style>

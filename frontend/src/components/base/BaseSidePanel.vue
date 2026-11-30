@@ -1,12 +1,5 @@
 <template>
-  <transition
-    enter-active-class="transition-all duration-300 ease-out"
-    enter-from-class="opacity-0 translate-x-full"
-    enter-to-class="opacity-100 translate-x-0"
-    leave-active-class="transition-all duration-300 ease-in"
-    leave-from-class="opacity-100 translate-x-0"
-    leave-to-class="opacity-0 translate-x-full"
-  >
+  <transition name="side-panel">
     <div
       v-if="show"
       :class="['fixed inset-0', zIndexClass]"
@@ -18,7 +11,7 @@
       <!-- 侧边面板 -->
       <div
         :class="[
-          'absolute right-0 top-0 h-full w-full bg-[var(--bg-primary)] backdrop-blur-md text-[var(--text-primary)] overflow-y-auto md:border-l md:border-[var(--border)]',
+          'side-panel-surface absolute right-0 top-0 h-full w-full bg-[var(--bg-primary)] backdrop-blur-md text-[var(--text-primary)] overflow-y-auto md:border-l md:border-[var(--border)]',
           widthClass,
         ]"
         @click.stop
@@ -36,6 +29,8 @@
               <button
                 v-if="closable"
                 class="toolbar-button flex h-11 w-11 items-center justify-center rounded-lg hover:bg-[var(--bg-tertiary)] transition-colors"
+                type="button"
+                aria-label="关闭侧边面板"
                 @click="handleClose"
               >
                 <svg
@@ -119,18 +114,26 @@ const handleMaskClick = () => {
 </script>
 
 <style scoped>
+.side-panel-enter-active { transition: opacity var(--motion-enter) var(--motion-ease); }
+.side-panel-leave-active { transition: opacity var(--motion-exit) ease; }
+.side-panel-enter-active .side-panel-surface { transition: transform var(--motion-enter) var(--motion-ease); }
+.side-panel-leave-active .side-panel-surface { transition: transform var(--motion-exit) ease; }
+.side-panel-enter-from, .side-panel-leave-to { opacity: 0; }
+.side-panel-enter-from .side-panel-surface, .side-panel-leave-to .side-panel-surface { transform: translateX(100%); }
+@media (prefers-reduced-motion: reduce) {
+  .side-panel-enter-from .side-panel-surface, .side-panel-leave-to .side-panel-surface { transform: none; }
+}
+
 /* 工具栏按钮样式 */
 .toolbar-button {
   backdrop-filter: blur(8px);
   border: 1px solid var(--border);
-  transition: all 0.25s cubic-bezier(0.4, 0, 0.2, 1);
+  transition: background-color var(--motion-fast) var(--motion-ease), border-color var(--motion-fast) var(--motion-ease), scale var(--motion-fast) var(--motion-ease);
 }
 
 .toolbar-button:hover {
   background: var(--bg-tertiary);
   border-color: var(--border);
-  transform: translateY(-1px);
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
 }
 
 /* 滚动条样式 */

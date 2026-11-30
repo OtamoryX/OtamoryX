@@ -48,12 +48,12 @@
 
         <!-- 高级筛选面板（展开时） -->
         <Transition
-          enter-active-class="transition-all duration-200 ease-out"
-          enter-from-class="opacity-0 max-h-0"
-          enter-to-class="opacity-100 max-h-[500px]"
-          leave-active-class="transition-all duration-150 ease-in"
-          leave-from-class="opacity-100 max-h-[500px]"
-          leave-to-class="opacity-0 max-h-0"
+          enter-active-class="transition-opacity duration-200 ease-out"
+          enter-from-class="opacity-0"
+          enter-to-class="opacity-100"
+          leave-active-class="transition-opacity duration-150 ease-in"
+          leave-from-class="opacity-100"
+          leave-to-class="opacity-0"
         >
           <div v-if="showFilters" class="flex-shrink-0 overflow-hidden border-b border-[var(--border)] bg-[var(--bg-secondary)] px-4 py-3 space-y-3">
 
@@ -445,22 +445,25 @@ onUnmounted(() => {
 <style scoped>
 .modal-enter-active,
 .modal-leave-active {
-  transition: all 0.25s ease;
+  transition: opacity var(--motion-enter) var(--motion-ease), transform var(--motion-enter) var(--motion-ease);
 }
 
 .modal-enter-from {
   opacity: 0;
-  transform: translateY(100%);
+  transform: translateY(16px);
 }
 
 .modal-leave-to {
   opacity: 0;
-  transform: translateY(-100%);
+  transform: translateY(16px);
 }
 
 .modal-enter-to,
 .modal-leave-from {
   opacity: 1;
   transform: translateY(0);
+}
+@media (prefers-reduced-motion: reduce) {
+  .modal-enter-from, .modal-leave-to { transform: none; }
 }
 </style>

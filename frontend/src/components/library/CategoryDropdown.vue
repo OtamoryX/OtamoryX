@@ -3,11 +3,14 @@
     <!-- 下拉按钮 -->
     <button
       :class="[
-        'flex items-center justify-between gap-2 px-4 py-2 rounded-lg transition-all duration-200',
-        'bg-[var(--bg-tertiary)] hover:bg-[var(--border)]',
+        'flex items-center justify-between gap-2 px-4 py-2 h-10 rounded-lg transition-colors duration-150',
+        'bg-[var(--bg-card)] hover:bg-[var(--bg-tertiary)]',
         'border border-[var(--border)]',
         'min-w-[160px] lg:min-w-[200px]',
       ]"
+      type="button"
+      :aria-expanded="isOpen"
+      :aria-label="`选择分类：${selectedCategoryName}`"
       @click="toggleDropdown"
     >
       <div class="flex items-center gap-2">
@@ -47,17 +50,10 @@
     </button>
 
     <!-- 下拉面板 -->
-    <Transition
-      enter-active-class="transition-all duration-200 ease-out"
-      enter-from-class="opacity-0 scale-95 -translate-y-2"
-      enter-to-class="opacity-100 scale-100 translate-y-0"
-      leave-active-class="transition-all duration-150 ease-in"
-      leave-from-class="opacity-100 scale-100 translate-y-0"
-      leave-to-class="opacity-0 scale-95 -translate-y-2"
-    >
+    <Transition name="category-menu">
       <div
         v-if="isOpen"
-        class="absolute top-full left-0 mt-2 w-80 bg-[var(--bg-card)] border border-[var(--border)] rounded-lg shadow-xl z-50 overflow-hidden"
+        class="absolute top-full right-0 mt-2 w-80 max-w-[calc(100vw-2rem)] bg-[var(--bg-card)] border border-[var(--border)] rounded-lg shadow-xl z-50 overflow-hidden"
       >
         <!-- 标题栏 -->
         <div
@@ -73,6 +69,8 @@
           </div>
           <button
             class="p-1 text-[var(--text-tertiary)] hover:text-[var(--text-primary)] rounded transition-colors"
+            type="button"
+            aria-label="关闭分类列表"
             @click="closeDropdown"
           >
             <svg
@@ -98,7 +96,7 @@
             :class="[
               'w-full flex items-center justify-between px-4 py-3 transition-colors',
               !selectedCategoryId
-                ? 'bg-[var(--accent)]/10 text-[var(--accent)]'
+                ? 'bg-[var(--accent)]/10 text-[var(--accent-ink)]'
                 : 'hover:bg-[var(--bg-tertiary)] text-[var(--text-primary)]',
             ]"
             @click="selectCategory(null)"
@@ -161,9 +159,9 @@
             >
               <button
                 :class="[
-                  'flex-1 flex items-center justify-between rounded-lg px-2.5 py-2.5 transition-all duration-200',
+                  'flex-1 flex items-center justify-between rounded-lg px-2.5 py-2.5 transition-[opacity,transform] duration-200',
                   selectedCategoryId === category.id
-                    ? 'bg-[var(--accent)]/12 text-[var(--accent)] ring-1 ring-[var(--accent)]/30'
+                    ? 'bg-[var(--accent)]/12 text-[var(--accent-ink)] ring-1 ring-[var(--accent)]/30'
                     : 'text-[var(--text-primary)] hover:bg-[var(--bg-tertiary)]',
                 ]"
                 @click="selectCategory(category.id)"
@@ -199,8 +197,8 @@
                         :class="[
                           'text-[10px] px-1.5 py-0.5 rounded-md border',
                           category.isStatic
-                            ? 'bg-[#7b68ee]/20 text-[#c8c2ff] border-[#7b68ee]/35'
-                            : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35',
+                            ? 'bg-[var(--bg-tertiary)] text-[var(--text-secondary)] border-[var(--border)]'
+                            : 'bg-[var(--bg-tertiary)] text-[var(--text-secondary)] border-[var(--border)]',
                         ]"
                       >
                         {{ category.isStatic ? "静态" : "动态" }}
@@ -219,7 +217,7 @@
                   :class="[
                     'text-xs px-2 py-1 rounded-full transition-colors',
                     selectedCategoryId === category.id
-                      ? 'bg-[var(--accent)]/20 text-[var(--accent)]'
+                      ? 'bg-[var(--accent)]/20 text-[var(--accent-ink)]'
                       : 'bg-[var(--bg-tertiary)] text-[var(--text-tertiary)]',
                   ]"
                 >
@@ -227,7 +225,7 @@
                 </span>
               </button>
               <button
-                class="h-9 w-9 flex-shrink-0 rounded-lg border border-[var(--border)] text-[var(--text-tertiary)] bg-[var(--bg-tertiary)] hover:text-[var(--accent)] hover:border-[var(--accent)]/50 hover:bg-[var(--accent)]/10 transition-all duration-200 opacity-70 group-hover:opacity-100"
+                class="h-9 w-9 flex-shrink-0 rounded-lg border border-[var(--border)] text-[var(--text-tertiary)] bg-[var(--bg-tertiary)] hover:text-[var(--accent-ink)] hover:border-[var(--accent)]/50 hover:bg-[var(--accent)]/10 transition-[opacity,transform] duration-200 opacity-70 group-hover:opacity-100"
                 title="编辑分类"
                 @click.stop="editCategory(category)"
               >
@@ -247,7 +245,7 @@
           </div>
         </div>
         <div class="border-t border-[var(--border)] p-2">
-          <button class="flex w-full items-center justify-center gap-1.5 rounded px-3 py-2 text-xs text-[var(--accent)] hover:bg-[var(--accent)]/10" @click="createCategory">
+          <button class="flex w-full items-center justify-center gap-1.5 rounded px-3 py-2 text-xs text-[var(--accent-ink)] hover:bg-[var(--accent)]/10" @click="createCategory">
             <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4" /></svg>
             新建分类
           </button>
@@ -357,6 +355,13 @@ onUnmounted(() => {
 </script>
 
 <style scoped>
+.category-menu-enter-active { transform-origin: top right; transition: opacity var(--motion-enter) var(--motion-ease), transform var(--motion-enter) var(--motion-ease); }
+.category-menu-leave-active { transition: opacity var(--motion-exit) ease, transform var(--motion-exit) ease; }
+.category-menu-enter-from, .category-menu-leave-to { opacity: 0; transform: translateY(-4px) scale(0.985); }
+@media (prefers-reduced-motion: reduce) {
+  .category-menu-enter-from, .category-menu-leave-to { transform: none; }
+}
+
 /* 滚动条样式 */
 .max-h-96::-webkit-scrollbar {
   width: 6px;

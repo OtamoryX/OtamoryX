@@ -1,25 +1,26 @@
 <template>
+  <div :style="{ height: `${panelHeight}px` }">
   <Transition
-    enter-active-class="transition-all duration-200 ease-out"
+    enter-active-class="transition-[opacity,transform,translate,scale] duration-200 ease-out"
     enter-from-class="opacity-0 -translate-y-2"
     enter-to-class="opacity-100 translate-y-0"
-    leave-active-class="transition-all duration-150 ease-in"
+    leave-active-class="transition-[opacity,transform,translate,scale] duration-150 ease-in"
     leave-from-class="opacity-100 translate-y-0"
     leave-to-class="opacity-0 -translate-y-2"
   >
-    <div v-if="show" class="fixed left-0 right-0 top-28 z-30 border-b border-[#2d2d44] bg-[#1b1b2f] px-4 py-3 shadow-lg">
-      <div class="max-w-6xl mx-auto">
+    <div v-if="show" ref="panelElement" class="fixed left-0 right-0 top-28 z-30 border-b border-[var(--border)] bg-[var(--bg-primary)] px-6 py-4 shadow-sm">
+      <div class="max-w-[1392px] mx-auto">
         <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
 
           <!-- 标签筛选 -->
           <div>
-            <label class="block text-xs text-[#808090] mb-1">标签</label>
+            <label class="block text-xs text-[var(--text-secondary)] mb-1">标签</label>
             <div class="relative">
               <input
                 v-model="tagInput"
                 type="text"
                 placeholder="输入标签筛选..."
-                class="w-full px-3 py-1.5 text-sm bg-[#2d2d44] border border-[#3d3d5c] rounded text-[#e0e0e0] placeholder-[#707090] focus:outline-none focus:border-[#7b68ee] transition-colors"
+                class="w-full px-3 py-1.5 text-sm bg-[var(--bg-tertiary)] border border-[var(--border)] rounded text-[var(--text-primary)] placeholder-[var(--text-tertiary)] focus:outline-none focus:border-[var(--accent)] transition-colors"
                 @focus="showTagDropdown = true"
                 @blur="handleTagBlur"
                 @input="tagInput = ($event.target as HTMLInputElement).value"
@@ -27,16 +28,16 @@
               <!-- 标签下拉建议 -->
               <div
                 v-if="showTagDropdown && filteredTagSuggestions.length > 0"
-                class="absolute left-0 right-0 z-50 mt-1 max-h-[200px] overflow-y-auto bg-[#1b1b2f] border border-[#3d3d5c] rounded shadow-lg"
+                class="absolute left-0 right-0 z-50 mt-1 max-h-[200px] overflow-y-auto bg-[var(--bg-primary)] border border-[var(--border)] rounded shadow-lg"
               >
                 <button
                   v-for="tag in filteredTagSuggestions"
                   :key="`${tag.namespace}:${tag.name}`"
-                  class="flex items-center w-full px-3 py-1.5 text-left text-sm hover:bg-[#2d2d44] transition-colors"
+                  class="flex items-center w-full px-3 py-1.5 text-left text-sm hover:bg-[var(--bg-tertiary)] transition-colors"
                   @mousedown.prevent="addTag(tag)"
                 >
-                  <span class="text-[#7b68ee] mr-1">{{ tagNamespaceLabel(tag.namespace) }}:</span>
-                  <span class="text-[#e0e0e0]">{{ tagDisplayName(tag) }}</span>
+                  <span class="text-[var(--accent-ink)] mr-1">{{ tagNamespaceLabel(tag.namespace) }}:</span>
+                  <span class="text-[var(--text-primary)]">{{ tagDisplayName(tag) }}</span>
                 </button>
               </div>
             </div>
@@ -45,15 +46,15 @@
               <span
                 v-for="tag in selectedTags"
                 :key="tag"
-                class="inline-flex items-center px-2 py-0.5 rounded text-xs bg-[#7b68ee]/20 text-[#7b68ee] border border-[#7b68ee]/30"
+                class="inline-flex items-center px-2 py-0.5 rounded text-xs bg-[var(--accent)]/20 text-[var(--accent-ink)] border border-[var(--accent)]/30"
               >
                 {{ tag }}
-                <button class="ml-1 hover:text-white" @click="removeTag(tag)">×</button>
+                <button class="ml-1 hover:text-[var(--text-primary)]" @click="removeTag(tag)">×</button>
               </span>
             </div>
             <div
               v-if="props.currentFilters?.themeIds?.length"
-              class="mt-1.5 inline-flex items-center rounded border border-[#7b68ee]/30 bg-[#7b68ee]/15 px-2 py-0.5 text-xs text-[#cfcaff]"
+              class="mt-1.5 inline-flex items-center rounded border border-[var(--accent)]/30 bg-[var(--accent)]/15 px-2 py-0.5 text-xs text-[var(--accent-ink)]"
             >
               主题筛选
             </div>
@@ -61,66 +62,66 @@
 
           <!-- 页数范围 -->
           <div>
-            <label class="block text-xs text-[#808090] mb-1">页数范围</label>
+            <label class="block text-xs text-[var(--text-secondary)] mb-1">页数范围</label>
             <div class="flex items-center gap-2">
               <input
                 v-model.number="localFilters.minPages"
                 type="number"
                 min="0"
                 placeholder="最少"
-                class="w-full px-3 py-1.5 text-sm bg-[#2d2d44] border border-[#3d3d5c] rounded text-[#e0e0e0] placeholder-[#707090] focus:outline-none focus:border-[#7b68ee] transition-colors"
+                class="w-full px-3 py-1.5 text-sm bg-[var(--bg-tertiary)] border border-[var(--border)] rounded text-[var(--text-primary)] placeholder-[var(--text-tertiary)] focus:outline-none focus:border-[var(--accent)] transition-colors"
               />
-              <span class="text-[#707090] text-xs">~</span>
+              <span class="text-[var(--text-tertiary)] text-xs">~</span>
               <input
                 v-model.number="localFilters.maxPages"
                 type="number"
                 min="0"
                 placeholder="最多"
-                class="w-full px-3 py-1.5 text-sm bg-[#2d2d44] border border-[#3d3d5c] rounded text-[#e0e0e0] placeholder-[#707090] focus:outline-none focus:border-[#7b68ee] transition-colors"
+                class="w-full px-3 py-1.5 text-sm bg-[var(--bg-tertiary)] border border-[var(--border)] rounded text-[var(--text-primary)] placeholder-[var(--text-tertiary)] focus:outline-none focus:border-[var(--accent)] transition-colors"
               />
             </div>
           </div>
 
           <!-- 添加时间范围 -->
           <div>
-            <label class="block text-xs text-[#808090] mb-1">添加时间</label>
+            <label class="block text-xs text-[var(--text-secondary)] mb-1">添加时间</label>
             <div class="flex items-center gap-2">
               <input
                 v-model="localFilters.createdAfter"
                 type="date"
-                class="w-full px-2 py-1.5 text-sm bg-[#2d2d44] border border-[#3d3d5c] rounded text-[#e0e0e0] focus:outline-none focus:border-[#7b68ee] transition-colors"
+                class="w-full px-2 py-1.5 text-sm bg-[var(--bg-tertiary)] border border-[var(--border)] rounded text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)] transition-colors"
               />
-              <span class="text-[#707090] text-xs">~</span>
+              <span class="text-[var(--text-tertiary)] text-xs">~</span>
               <input
                 v-model="localFilters.createdBefore"
                 type="date"
-                class="w-full px-2 py-1.5 text-sm bg-[#2d2d44] border border-[#3d3d5c] rounded text-[#e0e0e0] focus:outline-none focus:border-[#7b68ee] transition-colors"
+                class="w-full px-2 py-1.5 text-sm bg-[var(--bg-tertiary)] border border-[var(--border)] rounded text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)] transition-colors"
               />
             </div>
           </div>
 
           <!-- 文件大小范围 -->
           <div>
-            <label class="block text-xs text-[#808090] mb-1">文件大小 (MB)</label>
+            <label class="block text-xs text-[var(--text-secondary)] mb-1">文件大小 (MB)</label>
             <div class="flex items-center gap-2">
-              <input v-model.number="localFilters.minFileSizeMb" type="number" min="0" placeholder="最小" class="w-full px-3 py-1.5 text-sm bg-[#2d2d44] border border-[#3d3d5c] rounded text-[#e0e0e0] placeholder-[#707090] focus:outline-none focus:border-[#7b68ee] transition-colors" />
-              <span class="text-[#707090] text-xs">~</span>
-              <input v-model.number="localFilters.maxFileSizeMb" type="number" min="0" placeholder="最大" class="w-full px-3 py-1.5 text-sm bg-[#2d2d44] border border-[#3d3d5c] rounded text-[#e0e0e0] placeholder-[#707090] focus:outline-none focus:border-[#7b68ee] transition-colors" />
+              <input v-model.number="localFilters.minFileSizeMb" type="number" min="0" placeholder="最小" class="w-full px-3 py-1.5 text-sm bg-[var(--bg-tertiary)] border border-[var(--border)] rounded text-[var(--text-primary)] placeholder-[var(--text-tertiary)] focus:outline-none focus:border-[var(--accent)] transition-colors" />
+              <span class="text-[var(--text-tertiary)] text-xs">~</span>
+              <input v-model.number="localFilters.maxFileSizeMb" type="number" min="0" placeholder="最大" class="w-full px-3 py-1.5 text-sm bg-[var(--bg-tertiary)] border border-[var(--border)] rounded text-[var(--text-primary)] placeholder-[var(--text-tertiary)] focus:outline-none focus:border-[var(--accent)] transition-colors" />
             </div>
           </div>
 
           <!-- 排序 -->
           <div>
-            <label class="block text-xs text-[#808090] mb-1">排序</label>
+            <label class="block text-xs text-[var(--text-secondary)] mb-1">排序</label>
             <div class="flex items-center gap-2">
               <select
                 v-model="localFilters.sortBy"
-                class="flex-1 px-2 py-1.5 text-sm bg-[#2d2d44] border border-[#3d3d5c] rounded text-[#e0e0e0] focus:outline-none focus:border-[#7b68ee] transition-colors"
+                class="flex-1 px-2 py-1.5 text-sm bg-[var(--bg-tertiary)] border border-[var(--border)] rounded text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)] transition-colors"
               >
                 <option v-for="option in sortOptions" :key="option.value" :value="option.value">{{ option.label }}</option>
               </select>
               <button
-                class="p-1.5 bg-[#2d2d44] border border-[#3d3d5c] rounded text-[#a0a0c0] hover:text-white hover:border-[#7b68ee] transition-colors"
+                class="p-1.5 bg-[var(--bg-tertiary)] border border-[var(--border)] rounded text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:border-[var(--accent)] transition-colors"
                 :title="localFilters.sortOrder === 'asc' ? '升序' : '降序'"
                 @click="toggleSortOrder"
               >
@@ -137,27 +138,27 @@
         </div>
 
         <!-- 操作按钮 -->
-        <div class="flex items-center justify-between mt-3 pt-2 border-t border-[#2d2d44]">
-          <span v-if="activeFilterCount > 0" class="text-xs text-[#7b68ee]">
+        <div class="flex items-center justify-between mt-3 pt-2 border-t border-[var(--bg-tertiary)]">
+          <span v-if="activeFilterCount > 0" class="text-xs text-[var(--accent-ink)]">
             已启用 {{ activeFilterCount }} 项筛选
           </span>
-          <span v-else class="text-xs text-[#808090]">暂无筛选条件</span>
+          <span v-else class="text-xs text-[var(--text-secondary)]">暂无筛选条件</span>
           <div class="flex items-center gap-2">
             <button
               :disabled="!props.canSaveDynamicCategory"
-              class="px-3 py-1 text-xs rounded border border-[#4f46e5]/45 text-[#cfcaff] hover:bg-[#4f46e5]/15 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+              class="px-3 py-1 text-xs rounded border border-[var(--accent)]/45 text-[var(--accent-ink)] hover:bg-[var(--accent)]/15 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
               @click="emit('save-dynamic-category')"
             >
               保存为动态分类
             </button>
             <button
-              class="px-3 py-1 text-xs text-[#a0a0c0] hover:text-white transition-colors"
+              class="px-3 py-1 text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors"
               @click="handleReset"
             >
               重置
             </button>
             <button
-              class="px-4 py-1 text-xs bg-[#7b68ee] text-white rounded hover:bg-[#6a5fd6] transition-colors"
+              class="px-4 py-1 text-xs bg-[var(--accent)] text-white rounded hover:bg-[var(--accent-hover)] transition-colors"
               @click="handleApply"
             >
               应用筛选
@@ -167,10 +168,11 @@
       </div>
     </div>
   </Transition>
+  </div>
 </template>
 
 <script setup lang="ts">
-import { ref, computed, watch } from 'vue'
+import { ref, computed, watch, onBeforeUnmount } from 'vue'
 import { useQuery } from '@tanstack/vue-query'
 import { getTags } from '@/utils/api'
 import type { SearchParams, Tag } from '@/types/api'
@@ -194,6 +196,26 @@ const emit = defineEmits<{
   'reset-filters': []
   'save-dynamic-category': []
 }>()
+
+// Reserve the fixed panel's actual height, including breakpoint and tag wrapping changes.
+const panelElement = ref<HTMLElement | null>(null)
+const panelHeight = ref(0)
+let panelObserver: ResizeObserver | null = null
+watch(panelElement, (panel) => {
+  panelObserver?.disconnect()
+  panelObserver = null
+  if (!panel) {
+    panelHeight.value = 0
+    return
+  }
+  const measure = () => { panelHeight.value = Math.ceil(panel.getBoundingClientRect().height) }
+  measure()
+  if (typeof ResizeObserver !== 'undefined') {
+    panelObserver = new ResizeObserver(measure)
+    panelObserver.observe(panel)
+  }
+}, { flush: 'post' })
+onBeforeUnmount(() => panelObserver?.disconnect())
 
 const tagInput = ref('')
 const showTagDropdown = ref(false)

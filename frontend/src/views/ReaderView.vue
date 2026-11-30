@@ -2,10 +2,10 @@
   <div :class="['reader-view fixed inset-0 z-50 bg-black flex flex-col', props.class]">
     <!-- 顶部信息栏 -->
     <transition
-      enter-active-class="transition-all duration-300 ease-out"
+      enter-active-class="transition-[opacity,transform,translate,scale] duration-200 ease-out"
       enter-from-class="opacity-0 -translate-y-full"
       enter-to-class="opacity-100 translate-y-0"
-      leave-active-class="transition-all duration-300 ease-in"
+      leave-active-class="transition-[opacity,transform,translate,scale] duration-200 ease-in"
       leave-from-class="opacity-100 translate-y-0"
       leave-to-class="opacity-0 -translate-y-full"
     >
@@ -302,14 +302,14 @@
   <!-- 始终显示的毛玻璃风格进度条 -->
   <div
     :class="[
-      'fixed left-1/2 transform -translate-x-1/2 z-[70] transition-all duration-300',
-      showToolbar ? 'bottom-[82px] sm:bottom-[88px]' : 'bottom-4 sm:bottom-6',
+      'fixed bottom-4 sm:bottom-6 left-1/2 transform -translate-x-1/2 z-[70] transition-[opacity,transform,translate] duration-200',
+      showToolbar ? '-translate-y-[66px] sm:-translate-y-16' : 'translate-y-0',
     ]"
     style="width: clamp(220px, 72vw, 450px)"
   >
     <div
       :class="[
-        'border rounded-2xl px-3 sm:px-6 py-2 sm:py-3 shadow-2xl transition-all duration-300',
+        'border rounded-2xl px-3 sm:px-6 py-2 sm:py-3 shadow-2xl transition-[opacity,transform,translate,scale] duration-200',
         showToolbar 
           ? 'bg-black/60 backdrop-blur-md border-[var(--border)]'
           : 'bg-black/10 border-white/10'
@@ -336,10 +336,10 @@
 
         <!-- 进度条预览工具提示 -->
         <transition
-          enter-active-class="transition-all duration-200 ease-out"
+          enter-active-class="transition-[opacity,transform,translate,scale] duration-200 ease-out"
           enter-from-class="opacity-0 scale-90 translate-y-2"
           enter-to-class="opacity-100 scale-100 translate-y-0"
-          leave-active-class="transition-all duration-200 ease-in"
+          leave-active-class="transition-[opacity,transform,translate,scale] duration-200 ease-in"
           leave-from-class="opacity-100 scale-100 translate-y-0"
           leave-to-class="opacity-0 scale-90 translate-y-2"
         >
@@ -385,10 +385,10 @@
 
   <!-- 底部现代化工具栏 -->
   <transition
-    enter-active-class="transition-all duration-300 ease-out"
+    enter-active-class="transition-[opacity,transform,translate,scale] duration-200 ease-out"
     enter-from-class="opacity-0 translate-y-full"
     enter-to-class="opacity-100 translate-y-0"
-    leave-active-class="transition-all duration-300 ease-in"
+    leave-active-class="transition-[opacity,transform,translate,scale] duration-200 ease-in"
     leave-from-class="opacity-100 translate-y-0"
     leave-to-class="opacity-0 translate-y-full"
   >
@@ -707,6 +707,7 @@ const LIBRARY_RETURN_ARCHIVE_KEY = "library-return-archive-id";
 
 const archiveId = computed(() => route.params.id as string);
 let readerDisposed = false;
+let readerResourceEpoch = 0;
 const collectionId = computed(() => typeof route.query.collection === "string" ? route.query.collection : null);
 const recommendationSessionId = computed(() => typeof route.query.recommendationSessionId === "string" ? route.query.recommendationSessionId : null);
 const recommendationPosition = computed(() => typeof route.query.recommendationPosition === "string" ? Number(route.query.recommendationPosition) : null);
@@ -1002,6 +1003,7 @@ const loadCurrentPage = async (isUserNavigation = false) => {
   const requestedPage = currentPage.value;
   const requestId = ++pageLoadRequestId.value;
   const isCurrentRequest = () =>
+    !readerDisposed &&
     requestId === pageLoadRequestId.value &&
     requestedArchiveId === archiveId.value &&
     requestedPage === currentPage.value;
@@ -1124,6 +1126,7 @@ const preloadedPages = ref<Set<number>>(new Set());
 const preloadedUrls = ref<Map<number, string>>(new Map());
 
 const clearArchivePageResources = () => {
+  readerResourceEpoch++;
   pageLoadRequestId.value++;
   const urls = new Set<string>();
   if (currentPageUrl.value) urls.add(currentPageUrl.value);
@@ -1145,7 +1148,10 @@ const loadedImages = ref<Set<number>>(new Set());
 
 // 智能预加载函数
 const preloadPages = async () => {
-  if (!archiveId.value || isLoading.value) {
+  const requestedArchiveId = archiveId.value;
+  const resourceEpoch = readerResourceEpoch;
+  const isCurrentArchive = () => !readerDisposed && resourceEpoch === readerResourceEpoch && requestedArchiveId === archiveId.value;
+  if (!requestedArchiveId || readerDisposed || isLoading.value) {
     console.log("Skipping preload: no archiveId or currently loading");
     return;
   }
@@ -1197,13 +1203,18 @@ const preloadPages = async () => {
 
   // 顺序执行预加载，避免并发请求过多
   for (const { page: pageNum, priority } of sortedPages) {
+    if (!isCurrentArchive()) return;
     if (!preloadedPages.value.has(pageNum)) {
       preloadedPages.value.add(pageNum);
       try {
         console.log(
           `Starting ${priority} priority preload for page ${pageNum}`,
         );
-        const pageUrl = await getArchivePage(archiveId.value, pageNum);
+        const pageUrl = await getArchivePage(requestedArchiveId, pageNum);
+        if (!isCurrentArchive()) {
+          URL.revokeObjectURL(pageUrl);
+          return;
+        }
         preloadedUrls.value.set(pageNum, pageUrl);
         console.log(`Successfully preloaded page ${pageNum}`);
 
@@ -1216,6 +1227,7 @@ const preloadPages = async () => {
           await new Promise((resolve) => setTimeout(resolve, 50));
         }
       } catch (error) {
+        if (!isCurrentArchive()) return;
         console.warn(`Failed to preload page ${pageNum}:`, error);
         preloadedPages.value.delete(pageNum);
       }
@@ -1980,7 +1992,7 @@ const handleSettingsToggle = () => {
 
 // 图片显示模式控制
 const getImageClasses = () => {
-  const baseClasses = "transition-all duration-300";
+  const baseClasses = "transition-[opacity,transform,translate,scale] duration-200";
   switch (imageDisplayMode.value) {
     case "fit":
       return `${baseClasses} max-w-full max-h-full object-contain`;
@@ -2018,7 +2030,7 @@ const switchImageDisplayMode = () => {
 
 // 阅读模式控制
 const getDoublePageImageClasses = () => {
-  const baseClasses = "transition-all duration-300";
+  const baseClasses = "transition-[opacity,transform,translate,scale] duration-200";
   switch (imageDisplayMode.value) {
     case "fit":
       return `${baseClasses} object-contain shrink-0`;
@@ -2393,6 +2405,7 @@ onMounted(() => {
 
 onUnmounted(() => {
   readerDisposed = true;
+  readerResourceEpoch++;
   // 立即保存当前进度（不使用防抖）
   if (saveProgressTimer.value) {
     clearTimeout(saveProgressTimer.value);
@@ -2471,13 +2484,12 @@ onUnmounted(() => {
   width: 16px;
   border-radius: 50%;
   cursor: pointer;
-  transition: all 0.2s ease-in-out;
+  transition: background-color var(--motion-fast) var(--motion-ease), transform var(--motion-fast) var(--motion-ease);
 }
 
 .slider::-webkit-slider-thumb:hover {
   background: rgb(37, 99, 235);
-  height: 18px;
-  width: 18px;
+  transform: scale(1.1);
 }
 
 .slider::-moz-range-track {
@@ -2494,13 +2506,12 @@ onUnmounted(() => {
   border-radius: 50%;
   cursor: pointer;
   border: none;
-  transition: all 0.2s ease-in-out;
+  transition: background-color var(--motion-fast) var(--motion-ease), transform var(--motion-fast) var(--motion-ease);
 }
 
 .slider::-moz-range-thumb:hover {
   background: rgb(37, 99, 235);
-  height: 18px;
-  width: 18px;
+  transform: scale(1.1);
 }
 
 /* 现代化工具栏进度条样式 */
@@ -2525,15 +2536,13 @@ onUnmounted(() => {
   width: 18px;
   border-radius: 50%;
   cursor: pointer;
-  transition: all 0.2s ease-in-out;
+  transition: background-color var(--motion-fast) var(--motion-ease), transform var(--motion-fast) var(--motion-ease);
   box-shadow: 0 2px 6px rgba(0, 0, 0, 0.3);
 }
 
 .slider-modern::-webkit-slider-thumb:hover {
   background: rgb(37, 99, 235);
-  height: 20px;
-  width: 20px;
-  box-shadow: 0 4px 12px rgba(59, 130, 246, 0.4);
+  transform: scale(1.1);
 }
 
 .slider-modern::-moz-range-track {
@@ -2550,15 +2559,13 @@ onUnmounted(() => {
   border-radius: 50%;
   cursor: pointer;
   border: none;
-  transition: all 0.2s ease-in-out;
+  transition: background-color var(--motion-fast) var(--motion-ease), transform var(--motion-fast) var(--motion-ease);
   box-shadow: 0 2px 6px rgba(0, 0, 0, 0.3);
 }
 
 .slider-modern::-moz-range-thumb:hover {
   background: rgb(37, 99, 235);
-  height: 20px;
-  width: 20px;
-  box-shadow: 0 4px 12px rgba(59, 130, 246, 0.4);
+  transform: scale(1.1);
 }
 
 /* 毛玻璃风格进度条样式 */
@@ -2592,7 +2599,7 @@ onUnmounted(() => {
   width: 20px;
   border-radius: 50%;
   cursor: pointer;
-  transition: all 0.4s cubic-bezier(0.68, -0.55, 0.265, 1.55);
+  transition: transform var(--motion-fast) var(--motion-ease), background-color var(--motion-fast) var(--motion-ease);
   transform: scale(1);
   box-shadow:
     0 2px 8px rgba(107, 114, 128, 0.3),
@@ -2603,7 +2610,7 @@ onUnmounted(() => {
 
 .slider-glass::-webkit-slider-thumb:hover {
   background: linear-gradient(135deg, #f3f4f6, #d1d5db);
-  transform: scale(1.3) translateY(-2px);
+  transform: scale(1.1);
   box-shadow:
     0 6px 20px rgba(107, 114, 128, 0.5),
     0 4px 8px rgba(0, 0, 0, 0.3),
@@ -2612,8 +2619,8 @@ onUnmounted(() => {
 }
 
 .slider-glass::-webkit-slider-thumb:active {
-  transform: scale(1.3) translateY(-2px);
-  transition: all 0.15s cubic-bezier(0.68, -0.55, 0.265, 1.55);
+  transform: scale(1.1);
+  transition: transform 80ms var(--motion-ease);
   box-shadow:
     0 6px 20px rgba(107, 114, 128, 0.6),
     0 4px 8px rgba(0, 0, 0, 0.4),
@@ -2640,7 +2647,7 @@ onUnmounted(() => {
   border-radius: 50%;
   cursor: pointer;
   border: 2px solid rgba(107, 114, 128, 0.6);
-  transition: all 0.4s cubic-bezier(0.68, -0.55, 0.265, 1.55);
+  transition: transform var(--motion-fast) var(--motion-ease), background-color var(--motion-fast) var(--motion-ease);
   transform: scale(1);
   box-shadow:
     0 2px 8px rgba(107, 114, 128, 0.3),
@@ -2654,7 +2661,7 @@ onUnmounted(() => {
     rgba(29, 78, 216, 1)
   );
   background: linear-gradient(135deg, #f3f4f6, #d1d5db);
-  transform: scale(1.3);
+  transform: scale(1.1);
   box-shadow:
     0 6px 20px rgba(107, 114, 128, 0.5),
     0 4px 8px rgba(0, 0, 0, 0.3),
@@ -2663,8 +2670,8 @@ onUnmounted(() => {
 }
 
 .slider-glass::-moz-range-thumb:active {
-  transform: scale(1.3);
-  transition: all 0.15s cubic-bezier(0.68, -0.55, 0.265, 1.55);
+  transform: scale(1.1);
+  transition: transform 80ms var(--motion-ease);
   box-shadow:
     0 6px 20px rgba(107, 114, 128, 0.6),
     0 4px 8px rgba(0, 0, 0, 0.4),
@@ -2676,26 +2683,26 @@ onUnmounted(() => {
 .slide-left-leave-active,
 .slide-right-enter-active,
 .slide-right-leave-active {
-  transition: all 0.35s cubic-bezier(0.4, 0, 0.2, 1);
+  transition: transform var(--motion-enter) var(--motion-ease), opacity var(--motion-enter) var(--motion-ease);
 }
 
 .slide-left-enter-from {
-  transform: translateX(100%);
+  transform: translateX(24px);
   opacity: 0;
 }
 
 .slide-left-leave-to {
-  transform: translateX(-100%);
+  transform: translateX(-24px);
   opacity: 0;
 }
 
 .slide-right-enter-from {
-  transform: translateX(-100%);
+  transform: translateX(-24px);
   opacity: 0;
 }
 
 .slide-right-leave-to {
-  transform: translateX(100%);
+  transform: translateX(24px);
   opacity: 0;
 }
 
@@ -2704,26 +2711,26 @@ onUnmounted(() => {
 .book-switch-forward-leave-active,
 .book-switch-backward-enter-active,
 .book-switch-backward-leave-active {
-  transition: transform 0.45s cubic-bezier(0.22, 0.8, 0.24, 1), opacity 0.32s ease;
+  transition: transform var(--motion-enter) var(--motion-ease), opacity var(--motion-enter) var(--motion-ease);
 }
 
 .book-switch-forward-enter-from {
-  transform: translateY(14%) scale(0.9);
+  transform: translateY(20px);
   opacity: 0;
 }
 
 .book-switch-forward-leave-to {
-  transform: translateY(-5%) scale(1.04);
+  transform: translateY(-12px);
   opacity: 0;
 }
 
 .book-switch-backward-enter-from {
-  transform: translateY(-14%) scale(0.9);
+  transform: translateY(-20px);
   opacity: 0;
 }
 
 .book-switch-backward-leave-to {
-  transform: translateY(5%) scale(1.04);
+  transform: translateY(12px);
   opacity: 0;
 }
 
@@ -2740,54 +2747,24 @@ onUnmounted(() => {
 /* 淡入淡出动画（用于阅读模式切换等） */
 .fade-enter-active,
 .fade-leave-active {
-  transition: all 0.25s ease-in-out;
+  transition: opacity var(--motion-fast) var(--motion-ease);
 }
 
 .fade-enter-from,
 .fade-leave-to {
   opacity: 0;
-  transform: scale(0.95);
-}
-
-/* 按钮悬停效果优化 */
-button {
-  position: relative;
-  overflow: hidden;
-}
-
-button::before {
-  content: "";
-  position: absolute;
-  top: 50%;
-  left: 50%;
-  width: 0;
-  height: 0;
-  background: rgba(255, 255, 255, 0.1);
-  border-radius: 50%;
-  transform: translate(-50%, -50%);
-  transition:
-    width 0.3s ease-out,
-    height 0.3s ease-out;
-  pointer-events: none;
-}
-
-button:hover::before {
-  width: 200%;
-  height: 200%;
 }
 
 /* 工具栏按钮特殊效果 */
 .toolbar-button {
   backdrop-filter: blur(8px);
   border: 1px solid rgba(255, 255, 255, 0.1);
-  transition: all 0.25s cubic-bezier(0.4, 0, 0.2, 1);
+  transition: background-color var(--motion-fast) var(--motion-ease), border-color var(--motion-fast) var(--motion-ease), scale var(--motion-fast) var(--motion-ease);
 }
 
 .toolbar-button:hover {
   background: rgba(255, 255, 255, 0.15);
   border-color: rgba(255, 255, 255, 0.2);
-  transform: translateY(-1px);
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
 }
 
 .reader-toolbar-actions {
@@ -2797,5 +2774,14 @@ button:hover::before {
 
 .reader-toolbar-actions::-webkit-scrollbar {
   display: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .slide-left-enter-from, .slide-left-leave-to,
+  .slide-right-enter-from, .slide-right-leave-to,
+  .book-switch-forward-enter-from, .book-switch-forward-leave-to,
+  .book-switch-backward-enter-from, .book-switch-backward-leave-to,
+  .slider::-webkit-slider-thumb, .slider::-moz-range-thumb,
+  .slider-modern::-webkit-slider-thumb, .slider-modern::-moz-range-thumb,
+  .slider-glass::-webkit-slider-thumb, .slider-glass::-moz-range-thumb { transform: none; }
 }
 </style>

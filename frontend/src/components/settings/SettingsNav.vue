@@ -3,7 +3,7 @@
     <GlassCard size="sm" radius="lg" class="lg:hidden">
       <div class="mb-2 flex items-center justify-between gap-2">
         <label
-          class="block text-xs font-medium uppercase tracking-wide text-[var(--text-tertiary)]"
+          class="block text-xs font-medium text-[var(--text-tertiary)]"
         >
           当前分区
         </label>
@@ -34,7 +34,7 @@
       <div class="space-y-5">
         <div v-for="group in groupedItems" :key="group.name" class="space-y-2">
           <div
-            class="px-2 text-xs font-semibold uppercase tracking-wide text-[var(--text-tertiary)]"
+            class="px-2 text-xs font-medium text-[var(--text-tertiary)]"
           >
             {{ group.name }}
           </div>
@@ -45,10 +45,10 @@
               'w-full rounded-lg border px-3 py-2 text-left transition-colors',
               'relative',
               activeTab === item.id
-                ? 'border-[var(--accent)] bg-[var(--accent)]/15 text-[var(--text-primary)]'
+                ? 'border-[var(--border)] bg-[var(--bg-tertiary)] text-[var(--text-primary)]'
                 : item.danger
                   ? 'border-[var(--border)] bg-[var(--bg-tertiary)] text-red-500 hover:border-red-400/40 hover:bg-red-500/10'
-                  : 'border-[var(--border)] bg-[var(--bg-tertiary)] text-[var(--text-secondary)] hover:border-[var(--accent)]/35 hover:text-[var(--text-primary)]',
+                  : 'border-transparent text-[var(--text-secondary)] hover:bg-[var(--bg-tertiary)] hover:text-[var(--text-primary)]',
             ]"
             :aria-current="activeTab === item.id ? 'page' : undefined"
             @click="emitSelect(item.id)"

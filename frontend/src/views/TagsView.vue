@@ -4,10 +4,10 @@
       class="mx-auto w-full max-w-7xl px-4 pb-10 pt-4 sm:px-6 sm:pt-5 lg:px-8"
     >
       <header class="min-w-0">
-        <h1 class="text-lg font-semibold text-[var(--text-primary)] sm:text-xl">
+        <h1 class="text-xl font-medium text-[var(--text-primary)] sm:text-2xl">
           标签
         </h1>
-        <p class="mt-0.5 text-xs text-[var(--text-tertiary)] sm:text-sm">
+        <p class="mt-0.5 text-xs text-[var(--text-secondary)] sm:text-sm">
           {{ kind === "theme" ? "系统主题" : "书库标签" }}
         </p>
       </header>
@@ -165,17 +165,16 @@
           v-for="item in items"
           :key="item.id"
           type="button"
-          class="group flex min-h-[104px] flex-col justify-between rounded-md border border-[var(--border)] bg-[var(--bg-card)] p-2.5 text-left transition-colors hover:border-[var(--accent)] hover:bg-[var(--bg-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)]/60 sm:min-h-[112px] sm:p-3"
+          class="group flex min-h-[104px] flex-col justify-between rounded-md border border-[var(--border)] bg-[var(--bg-card)] p-3 text-left transition-colors hover:border-[var(--accent)] hover:bg-[var(--bg-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)]/60 sm:min-h-[112px] sm:p-3"
           :aria-label="`查看${tagDisplayName(item)}下的漫画`"
           @click="openItem(item)"
         >
           <span class="flex min-w-0 items-start gap-2.5">
             <span
-              class="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-[var(--bg-tertiary)] text-[var(--accent)] transition-colors group-hover:bg-[var(--accent)]/15 sm:h-8 sm:w-8"
+              class="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-[var(--bg-tertiary)] text-[var(--text-secondary)] transition-colors group-hover:bg-[var(--bg-tertiary)] sm:h-8 sm:w-8"
               aria-hidden="true"
             >
-              <SparklesIcon v-if="kind === 'theme'" class="h-4 w-4" />
-              <TagIcon v-else class="h-4 w-4" />
+              <TagIcon class="h-4 w-4" />
             </span>
             <span class="min-w-0">
               <span
@@ -275,7 +274,6 @@ import {
   ChevronRightIcon,
   InformationCircleIcon,
   MagnifyingGlassIcon,
-  SparklesIcon,
   TagIcon,
   XMarkIcon,
 } from "@heroicons/vue/24/outline";
