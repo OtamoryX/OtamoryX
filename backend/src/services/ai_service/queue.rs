@@ -243,14 +243,30 @@ async fn run_ai_worker(
             Ok(true) => continue,
             Ok(false) => notified.await,
             Err(err) => {
-                warn!("AI worker iteration failed: {err:#}");
-                tokio::select! {
-                    _ = notified => {}
-                    _ = tokio::time::sleep(Duration::from_secs(5)) => {}
+                if is_sqlite_lock_conflict(&err) {
+                    // A queue notification is not evidence that a write lock was released.
+                    // Do not let enqueue bursts bypass the minimum retry delay.
+                    tracing::debug!(%err, executor_lane, slot, "AI queue writer busy; backing off");
+                    tokio::time::sleep(Duration::from_millis(rand::random_range(50..=150))).await;
+                } else {
+                    warn!("AI worker iteration failed: {err:#}");
+                    tokio::select! {
+                        _ = notified => {}
+                        _ = tokio::time::sleep(Duration::from_secs(5)) => {}
+                    }
                 }
             }
         }
     }
+}
+
+fn is_sqlite_lock_conflict(error: &anyhow::Error) -> bool {
+    error
+        .downcast_ref::<sqlx::Error>()
+        .and_then(sqlx::Error::as_database_error)
+        .and_then(|error| error.code())
+        .and_then(|code| code.parse::<i32>().ok())
+        .is_some_and(|code| matches!(code & 0xff, 5 | 6))
 }
 
 /// Runs one job at most. Public to make the queue behavior testable without a background worker.
@@ -280,6 +296,7 @@ async fn process_next_job_for_lane_with_settings(
     let request_context = AIRequestContext::from_job(&job);
     enum QueueOutcome {
         Complete,
+        Skipped(&'static str),
         WaitingDependency(crate::services::content_analysis::service::WorkflowDependency),
         Failed(TitleTranslationJobError),
     }
@@ -354,6 +371,39 @@ async fn process_next_job_for_lane_with_settings(
                     "JEV tag relation is disabled or unconfigured",
                 ))
             } else {
+                let prepared = match prepare_tag_relation_job(pool, settings, &job).await {
+                    Ok(Some(batch)) => batch,
+                    Ok(None) => {
+                        settle_job(
+                            pool,
+                            &job.id,
+                            &job.attempt_id,
+                            "skipped",
+                            Some(
+                                "Scoring input or configuration changed; no provider request sent",
+                            ),
+                        )
+                        .await?;
+                        crate::services::recommendations::tag_cooccurrence::notify_tag_relation_reconciliation_worker();
+                        return Ok(true);
+                    }
+                    Err(error) => {
+                        let error = classify_workflow_error(&error);
+                        fail_or_retry_job(
+                            pool,
+                            settings,
+                            None,
+                            &job.id,
+                            &job.attempt_id,
+                            &job.job_type,
+                            None,
+                            None,
+                            &error,
+                        )
+                        .await?;
+                        return Ok(true);
+                    }
+                };
                 let Some(selected) =
                     select_available_tag_relation_job_settings(pool, settings, &job.job_type)
                         .await?
@@ -364,10 +414,29 @@ async fn process_next_job_for_lane_with_settings(
                 let selected = apply_quality_retry_variant(selected, &job);
                 let selected = settings_for_task_execution(&selected, AIWorkflowTask::TagRelation);
                 execution_settings = Some(selected.clone());
-                process_tag_relation_jev_job(pool, &selected, &job, &request_context)
-                    .await
-                    .map(|_| QueueOutcome::Complete)
-                    .unwrap_or_else(|error| QueueOutcome::Failed(classify_workflow_error(&error)))
+                match process_tag_relation_jev_job(
+                    pool,
+                    &selected,
+                    &job,
+                    &request_context,
+                    prepared,
+                )
+                .await
+                {
+                    Ok(TagRelationJobOutcome::Scored) => QueueOutcome::Complete,
+                    Ok(TagRelationJobOutcome::Discarded) => {
+                        if is_current_job_attempt(pool, &job.id, &job.attempt_id).await? {
+                            clear_provider_cooldown_after_success_for_job(
+                                pool,
+                                &selected,
+                                &job.job_type,
+                            )
+                            .await?;
+                        }
+                        QueueOutcome::Skipped("Scoring input changed before the result was saved")
+                    }
+                    Err(error) => QueueOutcome::Failed(classify_workflow_error(&error)),
+                }
             }
         }
         CONTENT_ANALYSIS_RECONCILE_JOB
@@ -433,6 +502,9 @@ async fn process_next_job_for_lane_with_settings(
         ))),
     };
     match outcome {
+        QueueOutcome::Skipped(reason) => {
+            settle_job(pool, &job.id, &job.attempt_id, "skipped", Some(reason)).await?;
+        }
         QueueOutcome::Complete => {
             if let Some(execution_settings) = execution_settings.as_ref() {
                 if is_current_job_attempt(pool, &job.id, &job.attempt_id).await? {
@@ -487,7 +559,9 @@ async fn process_next_job_for_lane_with_settings(
                 .bind(&job.id)
                 .fetch_optional(pool)
                 .await?
-                .is_some_and(|status| matches!(status.as_str(), "completed" | "failed"));
+                .is_some_and(|status| {
+                    matches!(status.as_str(), "completed" | "failed" | "skipped")
+                });
         if terminal {
             crate::services::recommendations::tag_cooccurrence::
                 notify_tag_relation_reconciliation_worker();
@@ -638,6 +712,7 @@ async fn defer_job_type_for_unavailable_models(
         earliest_model_recheck_at(pool, settings, job.profile_id.as_deref()).await?
     };
     let error = format!("{MODEL_AVAILABILITY_WAIT_ERROR} until {available_at}");
+    let mut transaction = pool.begin().await?;
     let current = sqlx::query(
         "UPDATE ai_processing_queue SET status = 'pending', started_at = NULL, lease_expires_at = NULL, \
          next_run_at = ?, last_error = ? WHERE id = ? AND status = 'processing' \
@@ -649,9 +724,10 @@ async fn defer_job_type_for_unavailable_models(
     .bind(&error)
     .bind(&job.id)
     .bind(&job.attempt_id)
-    .execute(pool)
+    .execute(&mut *transaction)
     .await?;
     if current.rows_affected() != 1 {
+        transaction.rollback().await?;
         return Ok(());
     }
     // Do not let every worker claim and defer a different item from the same task type. All work
@@ -664,16 +740,17 @@ async fn defer_job_type_for_unavailable_models(
     .bind(available_at)
     .bind(&error)
     .bind(&job.job_type)
-    .execute(pool)
+    .execute(&mut *transaction)
     .await?;
     finish_job_attempt(
-        pool,
+        &mut *transaction,
         &job.id,
         &job.attempt_id,
         "waiting_model",
         Some(&error),
     )
     .await?;
+    transaction.commit().await?;
     ai_queue_signal().scheduler.notify_one();
     Ok(())
 }
@@ -1013,12 +1090,13 @@ async fn claim_next_job_for_lane_excluding_with_settings(
     settings: &AISettings,
 ) -> Result<Option<ClaimedJob>> {
     let lease_seconds = max_ai_attempt_lease_seconds(settings).min(i64::MAX as u64) as i64;
+    // SQLite cannot reliably upgrade a read snapshot to a writer when another worker
+    // commits between the configuration check and the claim. Reserve the writer first.
+    let mut transaction = pool.begin_with("BEGIN IMMEDIATE").await?;
     let lease_expires_at = Utc::now() + ChronoDuration::seconds(lease_seconds);
-    let mut transaction = pool.begin().await?;
     let can_claim_jev = current_tag_relation_claim_permission(&mut transaction, settings).await?;
     let mut query = sqlx::QueryBuilder::<Sqlite>::new(
-        "UPDATE ai_processing_queue \
-         SET status = 'processing', attempts = attempts + 1, started_at = CURRENT_TIMESTAMP, lease_expires_at = ",
+        "UPDATE ai_processing_queue SET status = 'processing', attempts = attempts + 1, started_at = CURRENT_TIMESTAMP, lease_expires_at = ",
     );
     query.push_bind(lease_expires_at).push(
         " WHERE id = ( \
@@ -1119,41 +1197,40 @@ async fn current_tag_relation_claim_permission(
         return Ok(tag_relation_is_available(fallback_settings));
     }
 
-    let stored_raw = sqlx::query_scalar::<_, String>("SELECT value FROM settings WHERE key = ?")
-        .bind(SETTINGS_KEY)
-        .fetch_optional(&mut **transaction)
-        .await?;
-    let mut current_settings = stored_raw
-        .as_deref()
-        .and_then(|raw| serde_json::from_str::<AISettings>(raw).ok())
-        .unwrap_or_default();
-    current_settings
-        .features
-        .recommendations
-        .tag_relation
-        .api_key = sqlx::query_scalar::<_, String>("SELECT value FROM settings WHERE key = ?")
-        .bind(JEV_API_KEY_SETTINGS_KEY)
-        .fetch_optional(&mut **transaction)
-        .await?;
+    let current_settings = load_tag_relation_settings_in_transaction(transaction).await?;
     Ok(tag_relation_is_available(&current_settings))
 }
 
 async fn complete_job(pool: &Pool<Sqlite>, job_id: &str, attempt_id: &str) -> Result<()> {
+    settle_job(pool, job_id, attempt_id, "completed", None).await
+}
+
+async fn settle_job(
+    pool: &Pool<Sqlite>,
+    job_id: &str,
+    attempt_id: &str,
+    status: &str,
+    skip_reason: Option<&str>,
+) -> Result<()> {
+    let mut transaction = pool.begin().await?;
     let updated = sqlx::query(
-        "UPDATE ai_processing_queue SET status = 'completed', completed_at = CURRENT_TIMESTAMP, lease_expires_at = NULL, last_error = NULL \
+        "UPDATE ai_processing_queue SET status = ?, completed_at = CURRENT_TIMESTAMP, lease_expires_at = NULL, next_run_at = NULL, last_error = NULL \
          WHERE id = ? AND status = 'processing' \
            AND EXISTS (SELECT 1 FROM ai_job_attempts attempt \
                        WHERE attempt.id = ? AND attempt.job_id = ai_processing_queue.id \
                          AND attempt.finished_at IS NULL)",
     )
+        .bind(status)
         .bind(job_id)
         .bind(attempt_id)
-        .execute(pool)
+        .execute(&mut *transaction)
         .await?;
     if updated.rows_affected() != 1 {
+        transaction.rollback().await?;
         return Ok(());
     }
-    finish_job_attempt(pool, job_id, attempt_id, "completed", None).await?;
+    finish_job_attempt(&mut *transaction, job_id, attempt_id, status, skip_reason).await?;
+    transaction.commit().await?;
     Ok(())
 }
 
@@ -1257,6 +1334,7 @@ async fn fail_or_retry_job(
     if !is_current_job_attempt(pool, job_id, attempt_id).await? {
         return Ok(());
     }
+    let mut transaction = pool.begin().await?;
     let updated = sqlx::query(
         "UPDATE ai_processing_queue SET status = ?, profile_id = COALESCE(?, profile_id), last_error = ?, next_run_at = ?, completed_at = CASE WHEN ? = 'failed' THEN CURRENT_TIMESTAMP ELSE NULL END, lease_expires_at = NULL \
          WHERE id = ? AND status = 'processing' \
@@ -1271,13 +1349,14 @@ async fn fail_or_retry_job(
     .bind(status)
     .bind(job_id)
     .bind(attempt_id)
-    .execute(pool)
+    .execute(&mut *transaction)
     .await?;
     if updated.rows_affected() != 1 {
+        transaction.rollback().await?;
         return Ok(());
     }
     finish_job_attempt(
-        pool,
+        &mut *transaction,
         job_id,
         attempt_id,
         if final_failure {
@@ -1294,6 +1373,7 @@ async fn fail_or_retry_job(
         Some(&error.message),
     )
     .await?;
+    transaction.commit().await?;
     match job_type {
         CONTENT_ANALYSIS_RECONCILE_JOB | CONTENT_ANALYSIS_SYNTHESIZE_JOB => {
             if let Err(sync_error) =
@@ -2856,6 +2936,75 @@ mod tests {
                 ),
             ]
         );
+    }
+
+    #[tokio::test]
+    async fn concurrent_sqlite_claims_settle_each_job_exactly_once() {
+        let path = std::env::temp_dir().join(format!("otamoryx-claims-{}.sqlite", Uuid::new_v4()));
+        let pool = sqlx::sqlite::SqlitePoolOptions::new()
+            .max_connections(5)
+            .connect_with(
+                SqliteConnectOptions::new()
+                    .filename(&path)
+                    .create_if_missing(true)
+                    .journal_mode(sqlx::sqlite::SqliteJournalMode::Wal)
+                    .busy_timeout(Duration::from_secs(5)),
+            )
+            .await
+            .unwrap();
+        crate::database::run_sqlite_migrations(&pool).await.unwrap();
+        sqlx::query("WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 60)
+            INSERT INTO ai_processing_queue (id, job_type) SELECT 'test-job-' || i, 'tag_localization' FROM n")
+            .execute(&pool).await.unwrap();
+        let mut workers = tokio::task::JoinSet::new();
+        for _ in 0..5 {
+            let pool = pool.clone();
+            workers.spawn(async move {
+                let mut count = 0;
+                while let Some(job) = claim_next_job(&pool).await.unwrap() {
+                    complete_job(&pool, &job.id, &job.attempt_id).await.unwrap();
+                    count += 1;
+                }
+                count
+            });
+        }
+        let mut processed = 0;
+        while let Some(result) = workers.join_next().await {
+            processed += result.unwrap();
+        }
+        assert_eq!(processed, 60);
+        let (completed, attempts, distinct_jobs): (i64, i64, i64) = sqlx::query_as(
+            "SELECT (SELECT count(*) FROM ai_processing_queue WHERE status = 'completed' AND attempts = 1),
+             count(*), count(DISTINCT job_id) FROM ai_job_attempts WHERE outcome = 'completed' AND finished_at IS NOT NULL",
+        ).fetch_one(&pool).await.unwrap();
+        assert_eq!((completed, attempts, distinct_jobs), (60, 60, 60));
+        pool.close().await;
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[tokio::test]
+    async fn completion_rolls_back_when_writing_attempt_outcome_fails() {
+        let pool = sqlx::sqlite::SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        crate::database::run_sqlite_migrations(&pool).await.unwrap();
+        sqlx::query("INSERT INTO ai_processing_queue (id, job_type) VALUES ('test-job', 'tag_localization')")
+            .execute(&pool).await.unwrap();
+        let job = claim_next_job(&pool).await.unwrap().unwrap();
+        sqlx::query(
+            "CREATE TRIGGER reject_attempt_outcome BEFORE UPDATE OF finished_at ON ai_job_attempts
+             BEGIN SELECT RAISE(ABORT, 'test write failure'); END",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        assert!(complete_job(&pool, &job.id, &job.attempt_id).await.is_err());
+        let state: (String, Option<String>) = sqlx::query_as(
+            "SELECT q.status, a.finished_at FROM ai_processing_queue q JOIN ai_job_attempts a ON q.id = a.job_id",
+        ).fetch_one(&pool).await.unwrap();
+        assert_eq!(state, ("processing".into(), None));
     }
 
     #[tokio::test]

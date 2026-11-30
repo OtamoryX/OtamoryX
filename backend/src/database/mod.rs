@@ -205,6 +205,90 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn queue_read_path_migration_preserves_feature_intent_and_terminal_audit() {
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        let mut migrator = sqlx::migrate!("./migrations/sqlite");
+        migrator.migrations = std::borrow::Cow::Owned(
+            migrator
+                .migrations
+                .iter()
+                .filter(|migration| migration.version <= 43)
+                .cloned()
+                .collect(),
+        );
+        migrator.run(&pool).await.unwrap();
+        sqlx::query("INSERT INTO settings (key,value) VALUES ('ai_settings', ?)")
+            .bind(r#"{"features":{"recommendations":{"tagGraphEnabled":false,"tagRelation":{"promptVersion":"jev-tag-relation-choice-alpha-v1","schemaVersion":"jev-alpha-choice-relation-v1","model":"test-model"}}},"unrelated":42}"#)
+            .execute(&pool).await.unwrap();
+        sqlx::query(
+            "INSERT INTO ai_processing_queue (id,job_type,status,completed_at) VALUES
+            ('terminal','tag_localization','completed','2026-11-30T01:00:00Z'),
+            ('working','tag_localization','processing',NULL)",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO ai_job_attempts (id,job_id,attempt_number) VALUES
+            ('old-terminal','terminal',1),('active','working',1)",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        run_sqlite_migrations(&pool).await.unwrap();
+        let raw: String = sqlx::query_scalar("SELECT value FROM settings WHERE key='ai_settings'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        let settings: serde_json::Value = serde_json::from_str(&raw).unwrap();
+        assert_eq!(
+            settings["features"]["recommendations"]["tagGraphEnabled"],
+            false
+        );
+        assert_eq!(
+            settings["features"]["recommendations"]["tagRelation"]["promptVersion"],
+            "jev-tag-affinity-score-v1"
+        );
+        assert_eq!(
+            settings["features"]["recommendations"]["tagRelation"]["schemaVersion"],
+            "jev-alpha-score-affinity-v1"
+        );
+        assert_eq!(
+            settings["features"]["recommendations"]["tagRelation"]["model"],
+            "test-model"
+        );
+        assert_eq!(settings["unrelated"], 42);
+        let terminal: (String, String) = sqlx::query_as(
+            "SELECT finished_at,outcome FROM ai_job_attempts WHERE id='old-terminal'",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(
+            terminal,
+            ("2026-11-30T01:00:00Z".into(), "reconciled_terminal".into())
+        );
+        let open: Option<String> =
+            sqlx::query_scalar("SELECT finished_at FROM ai_job_attempts WHERE id='active'")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert!(open.is_none());
+        let columns = sqlx::query("PRAGMA index_list(ai_job_attempts)")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+        assert!(!columns
+            .iter()
+            .any(|row| row.get::<String, _>("name") == "idx_ai_job_attempts_job"));
+        assert!(columns.iter().any(|row| row.get::<bool, _>("unique")));
+    }
+
+    #[tokio::test]
     async fn tag_graph_migration_defaults_enabled_preserves_explicit_false_and_retires_old_state() {
         let pool_with_explicit_false = SqlitePoolOptions::new()
             .max_connections(1)

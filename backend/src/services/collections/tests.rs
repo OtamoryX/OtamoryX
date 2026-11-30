@@ -207,6 +207,125 @@ async fn lists_confirmed_collections_before_manual_and_pending_collections() {
 }
 
 #[tokio::test]
+async fn collection_reads_preserve_visibility_review_order_localization_and_variant_progress() {
+    use crate::{handlers::collections as handlers, middleware::auth::AuthInfo};
+    use axum::extract::{Extension, Path, Query, State};
+
+    let pool = SqlitePoolOptions::new()
+        .max_connections(1)
+        .connect("sqlite::memory:")
+        .await
+        .unwrap();
+    crate::database::run_sqlite_migrations(&pool).await.unwrap();
+    sqlx::raw_sql(
+        "INSERT INTO users (id, username, password_hash, api_key) VALUES
+            ('reader', 'reader', 'unused-test-value', 'unused-reader-test-value'),
+            ('other-reader', 'other-reader', 'unused-test-value', 'unused-other-test-value');
+         INSERT INTO user_paths (id, user_id, path) VALUES ('reader-path', 'reader', '/books');
+         INSERT INTO archives (id, title, path, file_hash, file_size, page_count) VALUES
+            ('original', 'Original', '/books/original.cbz', 'hash-original', 1, 10),
+            ('variant', 'Variant', '/private/variant.cbz', 'hash-variant', 1, 10),
+            ('unread', 'Unread', '/books/unread.cbz', 'hash-unread', 1, 10),
+            ('second', 'Second', '/books/second.cbz', 'hash-second', 1, 10),
+            ('hidden', 'Hidden', '/private/hidden.cbz', 'hash-hidden', 1, 10);
+         INSERT INTO tags (id, name, namespace) VALUES
+            ('tag-genre', 'Library', 'genre'), ('tag-format', 'Comic', 'format');
+         INSERT INTO archive_tags (archive_id, tag_id) VALUES
+            ('original', 'tag-genre'), ('original', 'tag-format');
+         INSERT INTO tag_localizations (tag_id, locale, name, status) VALUES
+            ('tag-genre', 'zh-Hans', '图书馆', 'completed'),
+            ('tag-format', 'zh-Hans', '漫画', 'pending');
+         INSERT INTO collections (id, display_title, normalized_key, status, is_manual_locked) VALUES
+            ('first', 'A First', 'first', 'auto', FALSE),
+            ('second', 'B Second', 'second', 'manual', TRUE),
+            ('hidden', 'C Hidden', 'hidden', 'manual', TRUE),
+            ('empty', 'D Empty', 'empty', 'manual', TRUE);
+         INSERT INTO collection_members (collection_id, archive_id, sort_key, variant_group_key) VALUES
+            ('first', 'original', 2, 'shared-unit'), ('first', 'variant', 1, 'shared-unit'),
+            ('first', 'unread', 3, NULL), ('second', 'second', 1, 'shared-unit'),
+            ('hidden', 'hidden', 1, NULL);
+         INSERT INTO reading_progress (id, user_id, archive_id, progress_percentage) VALUES
+            ('p1', 'reader', 'original', 20), ('p2', 'reader', 'variant', 80),
+            ('p3', 'other-reader', 'unread', 100), ('p4', 'reader', 'second', 25);
+         INSERT INTO collection_review_items (id, archive_id, collection_id, reason, status, updated_at) VALUES
+            ('latest', 'original', 'second', 'candidate', 'pending', '2026-11-04'),
+            ('hidden', 'hidden', 'hidden', 'candidate', 'pending', '2026-11-03'),
+            ('oldest', 'original', 'first', 'candidate', 'pending', '2026-11-02'),
+            ('approved', 'unread', 'first', 'candidate', 'approved', '2026-11-05');",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let auth = AuthInfo {
+        user_id: "reader".into(),
+        role: "user".into(),
+    };
+    let list_query = || {
+        Query(handlers::CollectionListQuery {
+            filters: serde_json::from_value(serde_json::json!({})).unwrap(),
+            category_id: None,
+        })
+    };
+
+    let list =
+        handlers::list_collections(State(pool.clone()), list_query(), Extension(auth.clone()))
+            .await
+            .unwrap()
+            .0;
+    assert_eq!(
+        list.iter()
+            .map(|item| (item.id.as_str(), item.progress_percentage))
+            .collect::<Vec<_>>(),
+        [("first", Some(40.0)), ("second", Some(25.0))]
+    );
+
+    let detail = handlers::get_collection(
+        State(pool.clone()),
+        Path("first".to_string()),
+        list_query(),
+        Extension(auth.clone()),
+    )
+    .await
+    .unwrap()
+    .0;
+    assert_eq!(detail.collection.progress_percentage, Some(40.0));
+    assert_eq!(
+        detail
+            .members
+            .iter()
+            .map(|member| member.archive.id.as_str())
+            .collect::<Vec<_>>(),
+        ["original", "unread"]
+    );
+
+    let reviews = handlers::list_review_items(State(pool), Extension(auth))
+        .await
+        .unwrap()
+        .0;
+    assert_eq!(
+        reviews
+            .iter()
+            .map(|item| (item.id.as_str(), item.collection.id.as_str()))
+            .collect::<Vec<_>>(),
+        [("latest", "second"), ("oldest", "first")]
+    );
+    assert_eq!(reviews[1].collection.member_count, 3);
+    assert_eq!(reviews[1].collection.content_count, 2);
+    assert_eq!(reviews[1].collection.variant_group_count, 1);
+    assert_eq!(reviews[1].collection.review_count, 1);
+    for review in reviews {
+        assert_eq!(review.archive.id, "original");
+        let tags = review
+            .archive
+            .tags
+            .iter()
+            .map(|tag| (tag.id.as_str(), tag.localized_name.as_deref()))
+            .collect::<Vec<_>>();
+        assert_eq!(tags, [("tag-format", None), ("tag-genre", Some("图书馆"))]);
+    }
+}
+
+#[tokio::test]
 async fn approving_a_member_keeps_the_collection_automatic_until_manually_locked() {
     let pool = SqlitePoolOptions::new()
         .max_connections(1)

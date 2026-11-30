@@ -15,7 +15,6 @@ pub async fn load_ai_settings(pool: &Pool<Sqlite>) -> Result<AISettings> {
 
     settings.settings_version = AI_SETTINGS_VERSION;
     normalize_execution_settings(&mut settings);
-    normalize_tag_relation_settings(&mut settings);
     normalize_profiles(&mut settings)?;
     for profile in &mut settings.profiles {
         let stored_key =
@@ -71,8 +70,32 @@ pub async fn load_ai_settings(pool: &Pool<Sqlite>) -> Result<AISettings> {
     Ok(settings)
 }
 
-pub(super) fn deserialize_stored_settings(raw: &str) -> AISettings {
-    serde_json::from_str(raw).unwrap_or_default()
+pub(crate) fn deserialize_stored_settings(raw: &str) -> AISettings {
+    let mut settings = serde_json::from_str(raw).unwrap_or_default();
+    normalize_tag_relation_settings(&mut settings);
+    settings
+}
+
+/// Read the scoring configuration from the same snapshot as a claim, reservation, or result.
+pub(crate) async fn load_tag_relation_settings_in_transaction(
+    transaction: &mut sqlx::Transaction<'_, Sqlite>,
+) -> Result<AISettings> {
+    let rows = sqlx::query("SELECT key, value FROM settings WHERE key IN (?, ?)")
+        .bind(SETTINGS_KEY)
+        .bind(JEV_API_KEY_SETTINGS_KEY)
+        .fetch_all(&mut **transaction)
+        .await?;
+    let mut settings = AISettings::default();
+    let mut key = None;
+    for row in rows {
+        match row.get::<&str, _>("key") {
+            SETTINGS_KEY => settings = deserialize_stored_settings(row.get("value")),
+            JEV_API_KEY_SETTINGS_KEY => key = Some(row.get("value")),
+            _ => unreachable!("only the two scoring settings were selected"),
+        }
+    }
+    settings.features.recommendations.tag_relation.api_key = key;
+    Ok(settings)
 }
 
 pub async fn save_ai_settings(pool: &Pool<Sqlite>, mut settings: AISettings) -> Result<()> {

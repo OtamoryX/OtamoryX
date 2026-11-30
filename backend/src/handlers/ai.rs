@@ -6,7 +6,7 @@ use axum::{
     response::Json,
 };
 use serde::{Deserialize, Serialize};
-use sqlx::{Pool, Row, Sqlite};
+use sqlx::{Pool, QueryBuilder, Row, Sqlite};
 use tokio::sync::Mutex;
 
 use crate::middleware::{auth::AuthInfo, path_permission};
@@ -176,23 +176,35 @@ fn parse_cursor(cursor: Option<&str>) -> Option<(String, String)> {
     Some((created.to_string(), id.to_string()))
 }
 
-async fn task_attempts(
-    pool: &Pool<Sqlite>,
-    job_id: &str,
-) -> Result<Vec<AIJobAttemptDiagnostic>, StatusCode> {
-    let rows = sqlx::query(
-        "SELECT id, attempt_number, started_at, finished_at, outcome, error FROM ai_job_attempts WHERE job_id = ? ORDER BY attempt_number ASC",
-    )
-    .bind(job_id)
-    .fetch_all(pool)
-    .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-    Ok(rows
-        .into_iter()
-        .map(|row| {
-            let outcome = row.get::<Option<String>, _>("outcome");
-            let error = row.get::<Option<String>, _>("error");
-            AIJobAttemptDiagnostic {
+async fn load_task_attempts(
+    connection: &mut sqlx::SqliteConnection,
+    job_ids: &[String],
+) -> Result<BTreeMap<String, Vec<AIJobAttemptDiagnostic>>, StatusCode> {
+    if job_ids.is_empty() {
+        return Ok(BTreeMap::new());
+    }
+    let mut statement = QueryBuilder::<Sqlite>::new(
+        "SELECT job_id, id, attempt_number, started_at, finished_at, outcome, error \
+         FROM ai_job_attempts WHERE job_id IN (",
+    );
+    let mut ids = statement.separated(", ");
+    for id in job_ids {
+        ids.push_bind(id);
+    }
+    let rows = statement
+        .push(") ORDER BY job_id, attempt_number")
+        .build()
+        .fetch_all(connection)
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let mut attempts = BTreeMap::<String, Vec<_>>::new();
+    for row in rows {
+        let outcome = row.get::<Option<String>, _>("outcome");
+        let error = row.get::<Option<String>, _>("error");
+        attempts
+            .entry(row.get("job_id"))
+            .or_default()
+            .push(AIJobAttemptDiagnostic {
                 id: row.get("id"),
                 attempt_number: row.get("attempt_number"),
                 started_at: row.get("started_at"),
@@ -200,20 +212,20 @@ async fn task_attempts(
                 failure_code: failure_code(error.as_deref(), outcome.as_deref()),
                 outcome,
                 error,
-            }
-        })
-        .collect())
+            });
+    }
+    Ok(attempts)
 }
 
-async fn diagnostic_from_row(
-    pool: &Pool<Sqlite>,
+fn diagnostic_from_row(
     row: &sqlx::sqlite::SqliteRow,
     include_payload: bool,
-) -> Result<AITaskDiagnostic, StatusCode> {
+    attempts: Vec<AIJobAttemptDiagnostic>,
+) -> AITaskDiagnostic {
     let id = row.get::<String, _>("id");
     let last_error = row.get::<Option<String>, _>("last_error");
-    Ok(AITaskDiagnostic {
-        attempts: task_attempts(pool, &id).await?,
+    AITaskDiagnostic {
+        attempts,
         id,
         archive_id: row.get::<Option<String>, _>("archive_id"),
         job_type: row.get("job_type"),
@@ -232,7 +244,7 @@ async fn diagnostic_from_row(
         completed_at: row.get("completed_at"),
         next_run_at: row.get("next_run_at"),
         lease_expires_at: row.get("lease_expires_at"),
-    })
+    }
 }
 
 fn is_rate_limit_error(error: Option<&str>) -> bool {
@@ -481,36 +493,45 @@ impl AIHandler {
         let settings = load_ai_settings(&pool)
             .await
             .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        let mut snapshot = pool
+            .begin()
+            .await
+            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
         let stats = sqlx::query(
             r#"
             SELECT
                 COUNT(CASE WHEN status = 'pending' THEN 1 END) as pending_count,
                 COUNT(CASE WHEN status = 'waiting_dependency' THEN 1 END) as waiting_dependency_count,
                 COUNT(CASE WHEN status = 'processing' THEN 1 END) as processing_count,
-                COUNT(CASE WHEN status = 'completed' AND DATE(completed_at) = DATE('now') THEN 1 END) as completed_today,
-                COUNT(CASE WHEN status = 'failed' AND DATE(completed_at) = DATE('now') THEN 1 END) as failed_today,
                 COUNT(CASE WHEN job_type = 'title_language_detection' AND status IN ('pending', 'processing') THEN 1 END) as language_detection_pending,
                 COUNT(CASE WHEN status = 'pending'
                     AND (attempts > 0 OR last_error IS NOT NULL)
                     AND COALESCE(last_error, '') NOT LIKE ?
                     AND COALESCE(last_error, '') != 'waiting for dependency'
-                    THEN 1 END) as retry_waiting,
-                (
-                    SELECT COUNT(*)
-                    FROM archive_title_translations
-                    WHERE status = 'failed' AND target_language = ?
-                ) + (
-                    SELECT COUNT(*)
-                    FROM archive_title_language_detections
-                    WHERE status = 'failed' AND target_language = ?
-                ) as unresolved_failure_count
+                    THEN 1 END) as retry_waiting
             FROM ai_processing_queue
+            WHERE status IN ('pending', 'processing', 'waiting_dependency')
             "#,
         )
         .bind(format!("{MODEL_AVAILABILITY_WAIT_ERROR}%"))
+        .fetch_one(&mut *snapshot)
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        let terminal_stats = sqlx::query(
+            "SELECT COUNT(CASE WHEN status = 'completed' THEN 1 END) AS completed_today, \
+                    COUNT(CASE WHEN status = 'failed' THEN 1 END) AS failed_today \
+             FROM ai_processing_queue WHERE status IN ('completed', 'failed') AND date(completed_at) = date('now')",
+        )
+        .fetch_one(&mut *snapshot)
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        let unresolved_failures = sqlx::query_scalar::<_, i64>(
+            "SELECT (SELECT COUNT(*) FROM archive_title_translations WHERE status = 'failed' AND target_language = ?) \
+             + (SELECT COUNT(*) FROM archive_title_language_detections WHERE status = 'failed' AND target_language = ?)",
+        )
         .bind(&settings.features.title_translation.target_language)
         .bind(&settings.features.title_translation.target_language)
-        .fetch_one(&pool)
+        .fetch_one(&mut *snapshot)
         .await
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
         let active_models = settings
@@ -527,7 +548,7 @@ impl AIHandler {
              FROM ai_processing_queue \
              WHERE status IN ('pending', 'processing', 'waiting_dependency') GROUP BY executor_lane",
         )
-        .fetch_all(&pool)
+        .fetch_all(&mut *snapshot)
         .await
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
         let lane_counts = lane_rows
@@ -566,7 +587,7 @@ impl AIHandler {
             })
             .collect::<Vec<_>>();
         let control_rows = sqlx::query("SELECT job_type, manually_paused FROM ai_queue_controls")
-            .fetch_all(&pool)
+            .fetch_all(&mut *snapshot)
             .await
             .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
         let manually_paused = control_rows
@@ -607,7 +628,7 @@ impl AIHandler {
                     LIMIT 1
                 ) AS last_error
             FROM ai_processing_queue queue
-            WHERE job_type IN (
+            WHERE status IN ('pending', 'processing', 'waiting_dependency') AND job_type IN (
                 'title_translation', 'title_language_detection', 'content_analysis_reconcile',
                 'content_analysis_synthesize', 'content_analysis_canonicalize', 'ocr_extract', 'metadata_extract', 'auto_tagging',
                 'tag_localization', 'tag_relation_jev'
@@ -618,7 +639,7 @@ impl AIHandler {
         .bind(format!("{MODEL_AVAILABILITY_WAIT_ERROR}%"))
         .bind(format!("{MODEL_AVAILABILITY_WAIT_ERROR}%"))
         .bind(format!("{MODEL_AVAILABILITY_WAIT_ERROR}%"))
-        .fetch_all(&pool)
+        .fetch_all(&mut *snapshot)
         .await
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
         let task_rows = task_rows
@@ -691,7 +712,7 @@ impl AIHandler {
             )
             .bind(&profile_settings.connection.provider)
             .bind(provider_state_model(&profile_settings))
-            .fetch_optional(&pool)
+            .fetch_optional(&mut *snapshot)
             .await
             .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
             let blocked_until = provider_state
@@ -728,6 +749,10 @@ impl AIHandler {
                 force_attempts_remaining,
             });
         }
+        snapshot
+            .commit()
+            .await
+            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
         let provider_blocked_until = model_states
             .iter()
             .find(|state| state.profile_id == settings.active_profile_id)
@@ -736,11 +761,11 @@ impl AIHandler {
             queue_size: (stats.get::<i64, _>("pending_count")
                 + stats.get::<i64, _>("waiting_dependency_count")) as usize,
             processing_count: stats.get::<i64, _>("processing_count") as usize,
-            completed_today: stats.get::<i64, _>("completed_today") as usize,
-            failed_today: stats.get::<i64, _>("failed_today") as usize,
+            completed_today: terminal_stats.get::<i64, _>("completed_today") as usize,
+            failed_today: terminal_stats.get::<i64, _>("failed_today") as usize,
             language_detection_pending: stats.get::<i64, _>("language_detection_pending") as usize,
             retry_waiting: stats.get::<i64, _>("retry_waiting") as usize,
-            unresolved_failure_count: stats.get::<i64, _>("unresolved_failure_count") as usize,
+            unresolved_failure_count: unresolved_failures as usize,
             provider_blocked_until,
             average_processing_time: None,
             active_models,
@@ -756,14 +781,23 @@ impl AIHandler {
         Query(query): Query<AITaskDiagnosticsQuery>,
     ) -> Result<Json<AITaskDiagnosticPage>, StatusCode> {
         let limit = query.limit.unwrap_or(50).clamp(1, 200) as usize;
-        let (cursor_created, cursor_id) = parse_cursor(query.cursor.as_deref())
-            .map(|(created, id)| (Some(created), Some(id)))
-            .unwrap_or((None, None));
-        let rows = sqlx::query(
-            r#"
-            SELECT * FROM (
-                SELECT queue.*,
-                    CASE
+        let include_payload = query.include_payload.unwrap_or(false);
+        let mut statement = QueryBuilder::<Sqlite>::new(
+            "SELECT id, archive_id, job_type, status, executor_lane, priority, attempts, profile_id, \
+             last_error, created_at, started_at, completed_at, next_run_at, lease_expires_at",
+        );
+        if include_payload {
+            statement.push(", payload");
+        }
+        statement.push(" FROM ai_processing_queue WHERE 1 = 1");
+        if let Some(status) = query.status {
+            statement.push(" AND status = ").push_bind(status);
+        }
+        if let Some(job_type) = query.job_type {
+            statement.push(" AND job_type = ").push_bind(job_type);
+        }
+        if let Some(code) = query.failure_code {
+            statement.push(" AND last_error IS NOT NULL AND ").push(r#"CASE
                         WHEN lower(COALESCE(last_error, '')) LIKE '%archive title changed%' THEN 'stale_input'
                         WHEN lower(COALESCE(last_error, '')) LIKE '%invalid page binding%' THEN 'invalid_page_binding'
                         WHEN lower(COALESCE(last_error, '')) LIKE '%unsupported source%' THEN 'invalid_evidence_source'
@@ -777,45 +811,59 @@ impl AIHandler {
                         WHEN lower(COALESCE(last_error, '')) LIKE '%429%' OR lower(COALESCE(last_error, '')) LIKE '%rate limit%' THEN 'rate_limited'
                         WHEN lower(COALESCE(last_error, '')) LIKE '%cooldown%' OR lower(COALESCE(last_error, '')) LIKE '%unavailable%' THEN 'provider_unavailable'
                         WHEN lower(COALESCE(last_error, '')) LIKE '%no assistant%' OR lower(COALESCE(last_error, '')) LIKE '%empty%' THEN 'empty_assistant_output'
-                        WHEN lower(COALESCE(last_error, '')) LIKE '%context%length%' THEN 'context_overflow'
+                        WHEN lower(COALESCE(last_error, '')) LIKE '%context%' AND lower(COALESCE(last_error, '')) LIKE '%length%' THEN 'context_overflow'
                         WHEN lower(COALESCE(last_error, '')) LIKE '%length%' OR lower(COALESCE(last_error, '')) LIKE '%token%' THEN 'output_budget_exhausted'
                         WHEN lower(COALESCE(last_error, '')) LIKE '%invalid ai provider response%' THEN 'provider_invalid_response'
                         WHEN lower(COALESCE(last_error, '')) LIKE '%ai title translation request failed%' THEN 'provider_request_failed'
                         WHEN lower(COALESCE(last_error, '')) LIKE '%depend%' THEN 'dependency_wait'
                         WHEN last_error IS NOT NULL THEN 'unknown'
                         ELSE NULL
-                    END AS normalized_failure_code
-                FROM ai_processing_queue queue
-            ) diagnostic
-            WHERE (? IS NULL OR status = ?)
-              AND (? IS NULL OR job_type = ?)
-              AND (? IS NULL OR normalized_failure_code = ?)
-              AND (? IS NULL OR created_at > ? OR (created_at = ? AND id > ?))
-            ORDER BY created_at ASC, id ASC
-            LIMIT ?
-            "#,
-        )
-        .bind(query.status.as_deref())
-        .bind(query.status.as_deref())
-        .bind(query.job_type.as_deref())
-        .bind(query.job_type.as_deref())
-        .bind(query.failure_code.as_deref())
-        .bind(query.failure_code.as_deref())
-        .bind(cursor_created.as_deref())
-        .bind(cursor_created.as_deref())
-        .bind(cursor_created.as_deref())
-        .bind(cursor_id.as_deref())
-        .bind((limit + 1) as i64)
-        .fetch_all(&pool)
-        .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-        let has_more = rows.len() > limit;
-        let mut items = Vec::with_capacity(limit.min(rows.len()));
-        for row in rows.iter().take(limit) {
-            items.push(
-                diagnostic_from_row(&pool, row, query.include_payload.unwrap_or(false)).await?,
-            );
+                    END"#)
+                .push(" = ").push_bind(code);
         }
+        if let Some((created, id)) = parse_cursor(query.cursor.as_deref()) {
+            statement
+                .push(" AND (created_at, id) > (")
+                .push_bind(created)
+                .push(", ")
+                .push_bind(id)
+                .push(")");
+        }
+        let mut transaction = pool
+            .begin()
+            .await
+            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        let rows = statement
+            .push(" ORDER BY created_at ASC, id ASC LIMIT ")
+            .push_bind((limit + 1) as i64)
+            .build()
+            .fetch_all(&mut *transaction)
+            .await
+            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        let has_more = rows.len() > limit;
+        let ids = rows
+            .iter()
+            .take(limit)
+            .map(|row| row.get::<String, _>("id"))
+            .collect::<Vec<_>>();
+        let mut attempts = load_task_attempts(&mut *transaction, &ids).await?;
+        transaction
+            .commit()
+            .await
+            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        let items: Vec<_> = rows
+            .iter()
+            .take(limit)
+            .map(|row| {
+                diagnostic_from_row(
+                    row,
+                    include_payload,
+                    attempts
+                        .remove(row.get::<&str, _>("id"))
+                        .unwrap_or_default(),
+                )
+            })
+            .collect();
         let next_cursor = has_more.then(|| {
             let last = items.last().expect("a paginated result has a last item");
             format!("{}|{}", last.created_at, last.id)
@@ -827,13 +875,27 @@ impl AIHandler {
         State(pool): State<Pool<Sqlite>>,
         Path(task_id): Path<String>,
     ) -> Result<Json<AITaskDiagnostic>, StatusCode> {
+        let mut transaction = pool
+            .begin()
+            .await
+            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
         let row = sqlx::query("SELECT * FROM ai_processing_queue WHERE id = ?")
-            .bind(task_id)
-            .fetch_optional(&pool)
+            .bind(&task_id)
+            .fetch_optional(&mut *transaction)
             .await
             .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
             .ok_or(StatusCode::NOT_FOUND)?;
-        Ok(Json(diagnostic_from_row(&pool, &row, true).await?))
+        let mut attempts =
+            load_task_attempts(&mut transaction, std::slice::from_ref(&task_id)).await?;
+        transaction
+            .commit()
+            .await
+            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        Ok(Json(diagnostic_from_row(
+            &row,
+            true,
+            attempts.remove(&task_id).unwrap_or_default(),
+        )))
     }
 
     pub async fn get_ai_failure_summary(
@@ -992,10 +1054,71 @@ impl AIHandler {
 
 #[cfg(test)]
 mod tests {
-    use axum::extract::State;
     use sqlx::sqlite::SqlitePoolOptions;
 
-    use super::{failure_code, task_queue_actions, task_queue_state, AIHandler, TaskQueueCounts};
+    use super::{
+        failure_code, task_queue_actions, task_queue_state, AIHandler, AITaskDiagnosticsQuery,
+        Path, Query, State, TaskQueueCounts,
+    };
+
+    #[tokio::test]
+    async fn task_pages_preserve_filters_cursor_and_attempt_order_without_payload() {
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        crate::database::run_sqlite_migrations(&pool).await.unwrap();
+        sqlx::query("INSERT INTO ai_processing_queue (id, job_type, status, created_at, payload, last_error) VALUES
+            ('a', 'tag_localization', 'failed', '2026-01-01 00:00:00', '{}', 'test timeout'),
+            ('b', 'tag_localization', 'failed', '2026-01-01 00:00:00', '{}', 'test timeout'),
+            ('c', 'tag_localization', 'failed', '2026-01-01 00:00:00', '{}', 'HTTP 429')")
+            .execute(&pool).await.unwrap();
+        sqlx::query(
+            "INSERT INTO ai_job_attempts (id, job_id, attempt_number) VALUES
+            ('second', 'a', 2), ('first', 'a', 1), ('other', 'b', 1)",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        let query = |cursor| AITaskDiagnosticsQuery {
+            status: Some("failed".into()),
+            job_type: Some("tag_localization".into()),
+            failure_code: Some("provider_timeout".into()),
+            cursor,
+            limit: Some(1),
+            include_payload: None,
+        };
+        let first = AIHandler::list_ai_tasks(State(pool.clone()), Query(query(None)))
+            .await
+            .unwrap()
+            .0;
+        assert_eq!(first.items[0].id, "a");
+        assert!(first.items[0].payload.is_none());
+        assert_eq!(
+            first.items[0]
+                .attempts
+                .iter()
+                .map(|a| a.id.as_str())
+                .collect::<Vec<_>>(),
+            ["first", "second"]
+        );
+        assert!(first.next_cursor.is_some());
+        let second = AIHandler::list_ai_tasks(State(pool.clone()), Query(query(first.next_cursor)))
+            .await
+            .unwrap()
+            .0;
+        assert_eq!(second.items.len(), 1);
+        assert_eq!(second.items[0].id, "b");
+        assert_eq!(second.items[0].attempts[0].id, "other");
+        assert!(second.next_cursor.is_none());
+        let detail = AIHandler::get_ai_task(State(pool), Path("a".into()))
+            .await
+            .unwrap()
+            .0;
+        assert_eq!(detail.payload.as_deref(), Some("{}"));
+        assert_eq!(detail.attempts.len(), 2);
+    }
 
     #[test]
     fn task_queue_actions_do_not_offer_task_force_continue_for_model_waits() {

@@ -1,12 +1,13 @@
 use anyhow::{Context, Result};
 use serde_json::Value;
 use sqlx::{Pool, Row, Sqlite};
+use std::collections::{HashMap, HashSet};
 
 use crate::models::{
     Archive, CollectionDetail, CollectionMember, CollectionMemberReview, CollectionReviewItem,
     CollectionSummary,
 };
-use crate::services::archive::query::ArchiveDeleteTarget;
+use crate::services::archive::query::{ArchiveDeleteTarget, ArchiveQueryService};
 
 pub async fn list_collections(
     pool: &Pool<Sqlite>,
@@ -89,26 +90,9 @@ pub async fn list_collections(
 }
 
 pub async fn get_collection(pool: &Pool<Sqlite>, id: &str) -> Result<Option<CollectionDetail>> {
-    let row = sqlx::query(
-        "SELECT c.id, c.display_title, c.subtitle, c.cover_archive_id, c.status, c.is_manual_locked,
-                COUNT(cm.archive_id) AS member_count,
-                COUNT(DISTINCT COALESCE(cm.variant_group_key, cm.archive_id)) AS content_count,
-                (SELECT COUNT(*) FROM (SELECT COALESCE(variant_group_key, archive_id) AS unit_key FROM collection_members WHERE collection_id = c.id GROUP BY unit_key HAVING COUNT(*) > 1)) AS variant_group_count,
-                COUNT(cm.archive_id) - COUNT(DISTINCT COALESCE(cm.variant_group_key, cm.archive_id)) AS variant_count,
-                (SELECT COUNT(*) FROM collection_review_items r WHERE r.collection_id = c.id AND r.status = 'pending') AS review_count,
-                COUNT(cm.archive_id) AS matched_member_count
-         FROM collections c
-         LEFT JOIN collection_members cm ON cm.collection_id = c.id
-         WHERE c.id = ?
-         GROUP BY c.id",
-    )
-    .bind(id)
-    .fetch_optional(pool)
-    .await
-    .context("Failed to fetch collection")?;
-    let Some(row) = row else { return Ok(None) };
-
-    let summary = summary_from_row(row);
+    let Some(summary) = get_collection_summary(pool, id).await? else {
+        return Ok(None);
+    };
     let member_rows = sqlx::query(
         "SELECT cm.archive_id, cm.unit_type, cm.volume_number, cm.chapter_number,
                 cm.issue_number, cm.raw_number, cm.sort_key, cm.variant_group_key,
@@ -125,10 +109,15 @@ pub async fn get_collection(pool: &Pool<Sqlite>, id: &str) -> Result<Option<Coll
     .await
     .context("Failed to fetch collection members")?;
 
+    let archive_ids = member_rows
+        .iter()
+        .map(|row| row.get::<String, _>("archive_id"))
+        .collect::<Vec<_>>();
+    let archives = load_archives(pool, &archive_ids).await?;
     let mut members = Vec::with_capacity(member_rows.len());
     for member_row in member_rows {
         let archive_id: String = member_row.get("archive_id");
-        let Some(archive) = load_archive(pool, &archive_id).await? else {
+        let Some(archive) = archives.get(&archive_id).cloned() else {
             continue;
         };
         let review =
@@ -175,14 +164,24 @@ pub async fn list_review_items(pool: &Pool<Sqlite>) -> Result<Vec<CollectionRevi
     .await
     .context("Failed to list collection reviews")?;
 
-    let mut items = Vec::new();
+    let archive_ids = rows
+        .iter()
+        .map(|row| row.get::<String, _>("archive_id"))
+        .collect::<Vec<_>>();
+    let collection_ids = rows
+        .iter()
+        .map(|row| row.get::<String, _>("collection_id"))
+        .collect::<Vec<_>>();
+    let archives = load_archives(pool, &archive_ids).await?;
+    let collections = get_collection_summaries(pool, &collection_ids).await?;
+    let mut items = Vec::with_capacity(rows.len());
     for row in rows {
         let archive_id: String = row.get("archive_id");
         let collection_id: String = row.get("collection_id");
-        let Some(archive) = load_archive(pool, &archive_id).await? else {
+        let Some(archive) = archives.get(&archive_id).cloned() else {
             continue;
         };
-        let Some(collection) = get_collection_summary(pool, &collection_id).await? else {
+        let Some(collection) = collections.get(&collection_id).cloned() else {
             continue;
         };
         let evidence_json: String = row.get("evidence_json");
@@ -244,31 +243,51 @@ pub async fn delete_collection(pool: &Pool<Sqlite>, collection_id: &str) -> Resu
     }
     Ok(())
 }
+/// Load progress for the whole list in one query. Variants contribute their maximum
+/// progress before averaging content units, including units without reading progress.
 pub async fn collection_progress(
     pool: &Pool<Sqlite>,
-    collection_id: &str,
+    collection_ids: &[String],
     user_id: &str,
-) -> Result<Option<f64>> {
-    let progress = sqlx::query_scalar::<_, Option<f64>>(
-        "SELECT AVG(unit_progress) FROM (
-             SELECT MAX(COALESCE(rp.progress_percentage, 0)) AS unit_progress
+) -> Result<HashMap<String, f64>> {
+    if collection_ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let rows = sqlx::query(
+        "SELECT collection_id, AVG(unit_progress) AS progress FROM (
+             SELECT cm.collection_id, MAX(COALESCE(rp.progress_percentage, 0)) AS unit_progress
              FROM collection_members cm
              LEFT JOIN reading_progress rp ON rp.archive_id = cm.archive_id AND rp.user_id = ?
-             WHERE cm.collection_id = ?
-             GROUP BY COALESCE(cm.variant_group_key, cm.archive_id)
-         )",
+             WHERE cm.collection_id IN (SELECT value FROM json_each(?))
+             GROUP BY cm.collection_id, COALESCE(cm.variant_group_key, cm.archive_id)
+         ) GROUP BY collection_id",
     )
     .bind(user_id)
-    .bind(collection_id)
-    .fetch_one(pool)
+    .bind(unique_ids_json(collection_ids)?)
+    .fetch_all(pool)
     .await?;
-    Ok(progress)
+    Ok(rows
+        .into_iter()
+        .map(|row| (row.get("collection_id"), row.get("progress")))
+        .collect())
 }
 pub(crate) async fn get_collection_summary(
     pool: &Pool<Sqlite>,
     id: &str,
 ) -> Result<Option<CollectionSummary>> {
-    let row = sqlx::query(
+    Ok(get_collection_summaries(pool, &[id.to_string()])
+        .await?
+        .remove(id))
+}
+
+async fn get_collection_summaries(
+    pool: &Pool<Sqlite>,
+    ids: &[String],
+) -> Result<HashMap<String, CollectionSummary>> {
+    if ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let rows = sqlx::query(
         "SELECT c.id, c.display_title, c.subtitle, c.cover_archive_id, c.status, c.is_manual_locked,
                 COUNT(cm.archive_id) AS member_count,
                 COUNT(DISTINCT COALESCE(cm.variant_group_key, cm.archive_id)) AS content_count,
@@ -277,10 +296,17 @@ pub(crate) async fn get_collection_summary(
                 (SELECT COUNT(*) FROM collection_review_items r WHERE r.collection_id = c.id AND r.status = 'pending') AS review_count,
                 COUNT(cm.archive_id) AS matched_member_count
          FROM collections c LEFT JOIN collection_members cm ON cm.collection_id = c.id
-         WHERE c.id = ? GROUP BY c.id",
+         WHERE c.id IN (SELECT value FROM json_each(?)) GROUP BY c.id",
     )
-    .bind(id).fetch_optional(pool).await?;
-    Ok(row.map(summary_from_row))
+    .bind(unique_ids_json(ids)?)
+    .fetch_all(pool)
+    .await
+    .context("Failed to fetch collection summaries")?;
+    Ok(rows
+        .into_iter()
+        .map(summary_from_row)
+        .map(|summary| (summary.id.clone(), summary))
+        .collect())
 }
 
 pub(crate) fn summary_from_row(row: sqlx::sqlite::SqliteRow) -> CollectionSummary {
@@ -301,30 +327,57 @@ pub(crate) fn summary_from_row(row: sqlx::sqlite::SqliteRow) -> CollectionSummar
     }
 }
 pub(crate) async fn load_archive(pool: &Pool<Sqlite>, id: &str) -> Result<Option<Archive>> {
-    let row = sqlx::query("SELECT id, title, subtitle, subtitle_language, path, file_size, page_count, file_hash, created_at, updated_at FROM archives WHERE id = ?")
-        .bind(id).fetch_optional(pool).await?;
-    let Some(row) = row else { return Ok(None) };
-    let tag_rows = sqlx::query("SELECT t.id, t.name, t.namespace, l.name AS localized_name FROM tags t JOIN archive_tags at ON at.tag_id = t.id LEFT JOIN tag_localizations l ON l.tag_id = t.id AND l.locale = 'zh-Hans' AND l.status = 'completed' WHERE at.archive_id = ? ORDER BY t.namespace, t.name")
-        .bind(id).fetch_all(pool).await?;
-    Ok(Some(Archive {
-        id: row.get("id"),
-        title: row.get("title"),
-        subtitle: row.get("subtitle"),
-        subtitle_language: row.get("subtitle_language"),
-        path: row.get("path"),
-        file_size: row.get("file_size"),
-        page_count: row.get("page_count"),
-        hash: row.get("file_hash"),
-        created_at: row.get("created_at"),
-        updated_at: row.get("updated_at"),
-        tags: tag_rows
-            .into_iter()
-            .map(|tag| crate::models::TagModel {
-                id: tag.get("id"),
-                name: tag.get("name"),
-                namespace: tag.get("namespace"),
-                localized_name: tag.get("localized_name"),
-            })
-            .collect(),
-    }))
+    Ok(load_archives(pool, &[id.to_string()]).await?.remove(id))
+}
+
+async fn load_archives(pool: &Pool<Sqlite>, ids: &[String]) -> Result<HashMap<String, Archive>> {
+    if ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let rows = sqlx::query(
+        "SELECT id, title, subtitle, subtitle_language, path, file_size, page_count, file_hash, created_at, updated_at
+         FROM archives WHERE id IN (SELECT value FROM json_each(?))",
+    )
+    .bind(unique_ids_json(ids)?)
+    .fetch_all(pool)
+    .await
+    .context("Failed to fetch collection archives")?;
+    let mut archives: Vec<Archive> = rows
+        .into_iter()
+        .map(|row| Archive {
+            id: row.get("id"),
+            title: row.get("title"),
+            subtitle: row.get("subtitle"),
+            subtitle_language: row.get("subtitle_language"),
+            path: row.get("path"),
+            file_size: row.get("file_size"),
+            page_count: row.get("page_count"),
+            hash: row.get("file_hash"),
+            created_at: row.get("created_at"),
+            updated_at: row.get("updated_at"),
+            tags: Vec::new(),
+        })
+        .collect();
+    let archive_ids = archives
+        .iter()
+        .map(|archive| archive.id.clone())
+        .collect::<Vec<_>>();
+    ArchiveQueryService::new(pool.clone())
+        .populate_archive_tags(&mut archives, &archive_ids)
+        .await?;
+    Ok(archives
+        .into_iter()
+        .map(|archive| (archive.id.clone(), archive))
+        .collect())
+}
+
+// Bind a single JSON array so the number of IDs does not affect statement count
+// or hit SQLite's bind limit. Deduplicate IDs before sending them to SQLite.
+fn unique_ids_json(ids: &[String]) -> Result<String> {
+    let mut seen = HashSet::with_capacity(ids.len());
+    let ids = ids
+        .iter()
+        .filter(|id| seen.insert(id.as_str()))
+        .collect::<Vec<_>>();
+    Ok(serde_json::to_string(&ids)?)
 }

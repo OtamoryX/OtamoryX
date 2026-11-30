@@ -202,22 +202,27 @@ pub async fn list_collections(
                 .push(row.get("path"));
             result
         });
-    let mut visible = Vec::with_capacity(collections.len());
-    for mut collection in collections {
-        if member_paths
-            .get(&collection.id)
-            .is_some_and(|paths_for_collection| {
-                paths_for_collection.iter().any(|path| {
-                    path_permission::has_path_permission_with_paths(&auth.role, &paths, path)
+    let mut visible: Vec<_> = collections
+        .into_iter()
+        .filter(|collection| {
+            member_paths
+                .get(&collection.id)
+                .is_some_and(|paths_for_collection| {
+                    paths_for_collection.iter().any(|path| {
+                        path_permission::has_path_permission_with_paths(&auth.role, &paths, path)
+                    })
                 })
-            })
-        {
-            collection.progress_percentage =
-                collections::collection_progress(&pool, &collection.id, &auth.user_id)
-                    .await
-                    .map_err(internal_error)?;
-            visible.push(collection);
-        }
+        })
+        .collect();
+    let visible_ids = visible
+        .iter()
+        .map(|collection| collection.id.clone())
+        .collect::<Vec<_>>();
+    let progress = collections::collection_progress(&pool, &visible_ids, &auth.user_id)
+        .await
+        .map_err(internal_error)?;
+    for collection in &mut visible {
+        collection.progress_percentage = progress.get(&collection.id).copied();
     }
     Ok(Json(visible))
 }
@@ -301,22 +306,34 @@ pub async fn get_collection(
         .map_err(internal_error)?
         .ok_or(StatusCode::NOT_FOUND)?;
     let mut visible_members = Vec::with_capacity(detail.members.len());
-    for mut member in detail.members {
-        if path_permission::has_path_permission(&pool, &auth, &member.archive.path).await? {
-            member.matches_filter = matching_set
-                .as_ref()
-                .is_some_and(|ids| ids.contains(&member.archive.id));
-            visible_members.push(member);
+    if !detail.members.is_empty() {
+        let paths = if auth.role == "admin" {
+            Vec::new()
+        } else {
+            path_permission::get_user_paths(&pool, &auth.user_id).await?
+        };
+        for mut member in detail.members {
+            if path_permission::has_path_permission_with_paths(
+                &auth.role,
+                &paths,
+                &member.archive.path,
+            ) {
+                member.matches_filter = matching_set
+                    .as_ref()
+                    .is_some_and(|ids| ids.contains(&member.archive.id));
+                visible_members.push(member);
+            }
         }
     }
     detail.members = visible_members;
     if detail.members.is_empty() {
         return Err(StatusCode::FORBIDDEN);
     }
-    detail.collection.progress_percentage =
-        collections::collection_progress(&pool, &detail.collection.id, &auth.user_id)
-            .await
-            .map_err(internal_error)?;
+    let collection_ids = std::slice::from_ref(&detail.collection.id);
+    let progress = collections::collection_progress(&pool, collection_ids, &auth.user_id)
+        .await
+        .map_err(internal_error)?;
+    detail.collection.progress_percentage = progress.get(&detail.collection.id).copied();
     Ok(Json(detail))
 }
 
@@ -327,12 +344,16 @@ pub async fn list_review_items(
     let items = collections::list_review_items(&pool)
         .await
         .map_err(internal_error)?;
-    let mut visible = Vec::new();
-    for item in items {
-        if path_permission::has_path_permission(&pool, &auth, &item.archive.path).await? {
-            visible.push(item);
-        }
+    if items.is_empty() || auth.role == "admin" {
+        return Ok(Json(items));
     }
+    let paths = path_permission::get_user_paths(&pool, &auth.user_id).await?;
+    let visible = items
+        .into_iter()
+        .filter(|item| {
+            path_permission::has_path_permission_with_paths(&auth.role, &paths, &item.archive.path)
+        })
+        .collect();
     Ok(Json(visible))
 }
 

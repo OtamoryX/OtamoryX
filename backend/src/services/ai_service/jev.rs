@@ -553,12 +553,21 @@ fn sha256_hex(input: &[u8]) -> String {
         .collect()
 }
 
-pub(crate) async fn process_tag_relation_jev_job(
+pub(crate) enum TagRelationJobOutcome {
+    Scored,
+    Discarded,
+}
+
+pub(crate) struct PreparedTagRelationBatch {
+    pairs: Vec<TagRelationPair>,
+    scorer_version: String,
+}
+
+pub(crate) async fn prepare_tag_relation_job(
     pool: &Pool<Sqlite>,
     settings: &AISettings,
     job: &ClaimedJob,
-    request_context: &AIRequestContext,
-) -> Result<()> {
+) -> Result<Option<PreparedTagRelationBatch>> {
     let config = &settings.features.recommendations.tag_relation;
     let payload = job
         .payload
@@ -610,13 +619,26 @@ pub(crate) async fn process_tag_relation_jev_job(
         )
         .await?
     else {
-        return Ok(());
+        return Ok(None);
     };
-    batch.pairs = pairs;
-    if batch.pairs.is_empty() {
-        return Ok(());
+    if pairs.is_empty() {
+        return Ok(None);
     }
+    Ok(Some(PreparedTagRelationBatch {
+        pairs,
+        scorer_version: requested_scorer_version,
+    }))
+}
 
+pub(crate) async fn process_tag_relation_jev_job(
+    pool: &Pool<Sqlite>,
+    settings: &AISettings,
+    job: &ClaimedJob,
+    request_context: &AIRequestContext,
+    batch: PreparedTagRelationBatch,
+) -> Result<TagRelationJobOutcome> {
+    let config = &settings.features.recommendations.tag_relation;
+    let requested_scorer_version = batch.scorer_version;
     let expected_ids = batch
         .pairs
         .iter()
@@ -664,6 +686,7 @@ pub(crate) async fn process_tag_relation_jev_job(
         .or_else(|| reverse.provider.clone())
         .or_else(|| Some(tag_relation_provider_identity(settings).to_string()));
 
+    let mut persisted = false;
     for pair in &batch.pairs {
         let forward_answer = forward_answers
             .get(&pair.pair_id)
@@ -673,7 +696,7 @@ pub(crate) async fn process_tag_relation_jev_job(
             .expect("validated pair id must be present");
         let (signed_weight, confidence) =
             combine_bidirectional_scores(forward_answer, reverse_answer);
-        upsert_scored_relation_weight_for_jev_job(
+        persisted |= upsert_scored_relation_weight_for_jev_job(
             pool,
             &TagRelationWeightWrite {
                 tag_a_id: pair.tag_a.id.clone(),
@@ -694,7 +717,11 @@ pub(crate) async fn process_tag_relation_jev_job(
         )
         .await?;
     }
-    Ok(())
+    Ok(if persisted {
+        TagRelationJobOutcome::Scored
+    } else {
+        TagRelationJobOutcome::Discarded
+    })
 }
 
 fn normalize_tag_relation_payload(
@@ -1150,6 +1177,112 @@ mod tests {
             .execute(pool)
             .await
             .unwrap();
+    }
+
+    #[tokio::test]
+    async fn legacy_stored_protocol_matches_claim_validation_and_result_publication() {
+        let pool = test_pool().await;
+        let pair = pair_with_names(
+            "tag-legacy-a",
+            "paper folding",
+            "tag-legacy-b",
+            "paper craft",
+        );
+        insert_pair_tags(&pool, &pair).await;
+        let mut stored = settings_with_pair_limit(10);
+        stored.features.recommendations.tag_relation.prompt_version =
+            "jev-tag-relation-choice-alpha-v1".into();
+        stored.features.recommendations.tag_relation.schema_version =
+            "jev-alpha-choice-relation-v1".into();
+        store_tag_relation_settings(&pool, &stored).await;
+        let current = load_ai_settings(&pool).await.unwrap();
+        let version =
+            tag_relation_scorer_version(&current.features.recommendations.tag_relation, false);
+        assert_ne!(
+            version,
+            tag_relation_scorer_version(&stored.features.recommendations.tag_relation, false)
+        );
+        let admission =
+            enqueue_tag_relation_jev_candidates(&pool, &current, std::slice::from_ref(&pair))
+                .await
+                .unwrap();
+        assert_eq!(admission.admitted_jobs, 1);
+        let job = claim_next_job(&pool).await.unwrap().unwrap();
+        let prepared =
+            crate::services::recommendations::weighted_graph::prepare_tag_relation_jev_batch(
+                &pool,
+                &job.id,
+                &job.attempt_id,
+                &version,
+                &version,
+                std::slice::from_ref(&pair),
+            )
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(prepared.len(), 1);
+        assert!(upsert_scored_relation_weight_for_jev_job(
+            &pool,
+            &result_edge(&pair, &version),
+            &job.id,
+            &job.attempt_id,
+            &version,
+        )
+        .await
+        .unwrap());
+        let status: String = sqlx::query_scalar("SELECT status FROM tag_relation_weight_edges")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(status, "active");
+        let repeated = enqueue_tag_relation_jev_candidates(&pool, &current, &[pair])
+            .await
+            .unwrap();
+        assert_eq!(repeated.admitted_jobs, 0);
+        assert_eq!(repeated.admitted_pairs, 0);
+    }
+
+    #[tokio::test]
+    async fn stale_scoring_batch_is_skipped_without_any_provider_request() {
+        let pool = test_pool().await;
+        let pair = pair_with_names("tag-skip-a", "paper folding", "tag-skip-b", "paper craft");
+        insert_pair_tags(&pool, &pair).await;
+        let settings = settings_with_pair_limit(10);
+        store_tag_relation_settings(&pool, &settings).await;
+        enqueue_tag_relation_jev_candidates(&pool, &settings, std::slice::from_ref(&pair))
+            .await
+            .unwrap();
+        // Different persisted identity invalidates the queued work; an unreachable endpoint
+        // makes an accidental provider request fail this otherwise network-free test.
+        let mut changed = settings.clone();
+        changed.features.recommendations.tag_relation.endpoint =
+            "http://127.0.0.1:1/not-used".into();
+        store_tag_relation_settings(&pool, &changed).await;
+        // A stale batch must not consume the only recovery request after a cooldown.
+        sqlx::query("INSERT INTO ai_provider_states (provider, model, blocked_until) VALUES (?, ?, datetime('now', '-1 minute'))")
+            .bind(tag_relation_provider_identity(&changed))
+            .bind(tag_relation_provider_state_model(&changed))
+            .execute(&pool).await.unwrap();
+        assert!(process_next_job(&pool).await.unwrap());
+        let reserved: Option<String> =
+            sqlx::query_scalar("SELECT probe_reserved_until FROM ai_provider_states")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert!(reserved.is_none());
+        let row = sqlx::query("SELECT q.status, q.last_error, a.outcome, a.error FROM ai_processing_queue q JOIN ai_job_attempts a ON a.job_id=q.id")
+            .fetch_one(&pool).await.unwrap();
+        assert_eq!(row.get::<String, _>("status"), "skipped");
+        assert_eq!(row.get::<String, _>("outcome"), "skipped");
+        assert!(row.get::<Option<String>, _>("last_error").is_none());
+        assert!(row.get::<String, _>("error").contains("configuration"));
+        assert_eq!(
+            sqlx::query_scalar::<_, i64>("SELECT count(*) FROM tag_relation_weight_edges")
+                .fetch_one(&pool)
+                .await
+                .unwrap(),
+            0
+        );
     }
 
     #[test]

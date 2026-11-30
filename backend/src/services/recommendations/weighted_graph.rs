@@ -614,20 +614,7 @@ async fn release_tag_relation_pair_reservation_by_ids(
 pub(crate) async fn load_graph_settings_for_transaction(
     transaction: &mut Transaction<'_, Sqlite>,
 ) -> Result<crate::models::AISettings> {
-    let stored_raw =
-        sqlx::query_scalar::<_, String>("SELECT value FROM settings WHERE key = 'ai_settings'")
-            .fetch_optional(&mut **transaction)
-            .await?;
-    let mut settings = stored_raw
-        .as_deref()
-        .and_then(|value| serde_json::from_str::<crate::models::AISettings>(value).ok())
-        .unwrap_or_default();
-    settings.features.recommendations.tag_relation.api_key = sqlx::query_scalar::<_, String>(
-        "SELECT value FROM settings WHERE key = 'ai_tag_relation_jev_api_key'",
-    )
-    .fetch_optional(&mut **transaction)
-    .await?;
-    Ok(settings)
+    crate::services::ai_service::load_tag_relation_settings_in_transaction(transaction).await
 }
 
 async fn metadata_namespaces_for_transaction(
@@ -818,19 +805,16 @@ pub async fn load_weighted_tag_graph_status(pool: &Pool<Sqlite>) -> Result<Weigh
     let enabled = settings.features.recommendations.tag_graph_enabled;
     let configured = crate::services::ai_service::tag_relation_configuration_ready(&settings);
     let counts = sqlx::query(
-        "WITH jobs AS (
-            SELECT * FROM ai_processing_queue WHERE job_type = ?
-         )
-         SELECT
+        "SELECT
             COUNT(CASE WHEN status = 'pending' AND attempts = 0 AND last_error IS NULL THEN 1 END) AS queued_count,
             COUNT(CASE WHEN status = 'processing' THEN 1 END) AS processing_count,
             COUNT(CASE WHEN status = 'pending' AND (attempts > 0 OR last_error IS NOT NULL) THEN 1 END) AS retry_waiting_count,
             MIN(CASE WHEN status = 'pending' AND (attempts > 0 OR last_error IS NOT NULL) THEN next_run_at END) AS next_retry_at,
-            (SELECT last_error FROM jobs
-             WHERE status IN ('pending', 'failed') AND last_error IS NOT NULL
+            (SELECT last_error FROM ai_processing_queue
+             WHERE job_type = ?1 AND status IN ('pending', 'failed') AND last_error IS NOT NULL
              ORDER BY created_at DESC LIMIT 1) AS last_error,
-            EXISTS (SELECT 1 FROM jobs WHERE status = 'failed') AS has_failed_job
-         FROM jobs",
+            EXISTS (SELECT 1 FROM ai_processing_queue WHERE job_type = ?1 AND status = 'failed') AS has_failed_job
+         FROM ai_processing_queue WHERE job_type = ?1 AND status IN ('pending', 'processing')",
     )
     .bind(JEV_QUEUE_JOB_TYPE)
     .fetch_one(pool)

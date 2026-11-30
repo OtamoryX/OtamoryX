@@ -82,13 +82,24 @@ pub async fn positive_tag_seeds(
                 .or_insert(strength);
         }
     }
+    load_seed_tags(pool, &identities).await
+}
+
+async fn load_seed_tags(
+    pool: &Pool<Sqlite>,
+    identities: &HashMap<String, f64>,
+) -> Result<HashMap<String, f64>> {
     if identities.is_empty() {
         return Ok(HashMap::new());
     }
+    let identity_keys = identities.keys().collect::<Vec<_>>();
     let mut seeds = HashMap::new();
     for row in sqlx::query(
-        "SELECT id, lower(trim(namespace)) || ':' || lower(trim(name)) AS identity FROM tags",
+        "SELECT id, lower(trim(namespace)) || ':' || lower(trim(name)) AS identity
+         FROM tags
+         WHERE (lower(trim(namespace)) || ':' || lower(trim(name))) IN (SELECT value FROM json_each(?))",
     )
+    .bind(serde_json::to_string(&identity_keys)?)
     .fetch_all(pool)
     .await?
     {
@@ -120,6 +131,43 @@ fn continuous_tag_seed_strength(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn seed_lookup_retains_all_normalized_identity_matches() {
+        let pool = sqlx::sqlite::SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .expect("create seed lookup pool");
+        crate::database::run_sqlite_migrations(&pool)
+            .await
+            .expect("create seed lookup schema");
+        sqlx::query(
+            "INSERT INTO tags (id, namespace, name) VALUES
+             ('plain', 'general', 'book:club'),
+             ('case-space', ' General ', ' BOOK:CLUB '),
+             ('colon-collision', 'general:book', 'club'),
+             ('unrelated', 'general', 'another book')",
+        )
+        .execute(&pool)
+        .await
+        .expect("insert seed lookup samples");
+        let identities = HashMap::from([
+            ("general:book:club".to_string(), 0.125),
+            ("general:missing".to_string(), 0.25),
+        ]);
+        let seeds = load_seed_tags(&pool, &identities)
+            .await
+            .expect("load indexed seed matches");
+        assert_eq!(
+            seeds,
+            HashMap::from([
+                ("plain".to_string(), 0.125),
+                ("case-space".to_string(), 0.125),
+                ("colon-collision".to_string(), 0.125),
+            ])
+        );
+    }
 
     #[test]
     fn one_direct_positive_archive_produces_a_small_continuous_seed() {

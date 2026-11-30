@@ -237,34 +237,22 @@ impl ArchiveQueryService {
             return Ok(());
         }
 
-        let placeholders = archive_ids
-            .iter()
-            .map(|_| "?")
-            .collect::<Vec<_>>()
-            .join(",");
-
-        let tags_query = format!(
+        let ids_json = serde_json::to_string(archive_ids)?;
+        let tag_rows = sqlx::query(
             r#"
             SELECT at.archive_id, t.id, t.name, t.namespace, l.name AS localized_name
             FROM archive_tags at
             INNER JOIN tags t ON at.tag_id = t.id
             LEFT JOIN tag_localizations l
               ON l.tag_id = t.id AND l.locale = 'zh-Hans' AND l.status = 'completed'
-            WHERE at.archive_id IN ({})
+            WHERE at.archive_id IN (SELECT value FROM json_each(?))
             ORDER BY t.namespace, t.name
             "#,
-            placeholders
-        );
-
-        let mut query = sqlx::query(&tags_query);
-        for archive_id in archive_ids {
-            query = query.bind(archive_id);
-        }
-
-        let tag_rows = query
-            .fetch_all(&self.db)
-            .await
-            .context("Failed to fetch archive tags")?;
+        )
+        .bind(ids_json)
+        .fetch_all(&self.db)
+        .await
+        .context("Failed to fetch archive tags")?;
 
         // 按档案ID分组标签
         let mut tags_by_archive: HashMap<String, Vec<TagModel>> = HashMap::new();
@@ -308,7 +296,8 @@ impl ArchiveQueryService {
             }
         }
 
-        // 标签过滤 (取交集: archive 必须同时拥有所有指定的 tags)
+        // Keep the exact concatenated API identity, including colon collisions.
+        // The expression index only narrows lookup; the intersection still counts tag IDs.
         if let Some(tags) = &filters.tags {
             if !tags.is_empty() {
                 let tag_placeholders = tags.iter().map(|_| "?").collect::<Vec<_>>().join(",");
@@ -904,6 +893,155 @@ mod tests {
             delete_ids.sort_unstable();
             assert_eq!(delete_ids, *expected_ids);
         }
+    }
+
+    #[tokio::test]
+    async fn exact_tag_identity_intersection_preserves_colons_count_and_data() {
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .expect("create sqlite pool");
+        crate::database::run_sqlite_migrations(&pool)
+            .await
+            .expect("create archive search schema");
+        sqlx::query(
+            "INSERT INTO tags (id, name, namespace) VALUES
+             ('tag-first', 'one', 'genre'),
+             ('tag-second', 'two:part', 'genre'),
+             ('tag-colon-collision', 'part', 'genre:two'),
+             ('tag-third', 'three', 'genre')",
+        )
+        .execute(&pool)
+        .await
+        .expect("insert sample tags");
+        for (id, path) in [
+            ("matches", "/books/matches.cbz"),
+            ("missing-second", "/books/missing-second.cbz"),
+            ("identity-collision", "/books/identity-collision.cbz"),
+            ("hidden", "/other/hidden.cbz"),
+        ] {
+            sqlx::query(
+                "INSERT INTO archives (id, title, path, file_hash, file_size, page_count)
+                 VALUES (?, ?, ?, ?, 1, 1)",
+            )
+            .bind(id)
+            .bind(id)
+            .bind(path)
+            .bind(format!("hash-{id}"))
+            .execute(&pool)
+            .await
+            .expect("insert sample archive");
+        }
+        for (archive_id, tag_id) in [
+            ("matches", "tag-first"),
+            ("matches", "tag-second"),
+            ("missing-second", "tag-first"),
+            ("identity-collision", "tag-first"),
+            ("identity-collision", "tag-second"),
+            ("identity-collision", "tag-colon-collision"),
+            ("hidden", "tag-first"),
+            ("hidden", "tag-second"),
+        ] {
+            sqlx::query("INSERT INTO archive_tags (archive_id, tag_id) VALUES (?, ?)")
+                .bind(archive_id)
+                .bind(tag_id)
+                .execute(&pool)
+                .await
+                .expect("insert sample archive tag");
+        }
+
+        let filters = ArchiveFilters {
+            tags: Some(vec!["genre:one".into(), "genre:two:part".into()]),
+            path_permissions: Some(vec!["/books".into()]),
+            ..ArchiveFilters::default()
+        };
+        let service = ArchiveQueryService::new(pool);
+        let response = service
+            .query_archives(
+                filters.clone(),
+                PaginationParams {
+                    page_numb: 1,
+                    page_size: 20,
+                    sort_by: None,
+                    sort_order: None,
+                },
+                QueryOptions {
+                    include_tags: true,
+                    ..QueryOptions::default()
+                },
+            )
+            .await
+            .expect("execute exact tag intersection");
+        assert_eq!(response.total, 1);
+        assert_eq!(response.data.len(), 1);
+        assert_eq!(response.data[0].id, "matches");
+        assert_eq!(response.data[0].tags.len(), 2);
+        assert_eq!(
+            service
+                .count_matching_archives(filters, QueryOptions::default())
+                .await
+                .expect("count exact tag intersection"),
+            1
+        );
+    }
+
+    #[tokio::test]
+    async fn created_date_range_preserves_utc_day_for_mixed_formats() {
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .expect("create sqlite pool");
+        crate::database::run_sqlite_migrations(&pool)
+            .await
+            .expect("create archive date schema");
+        for (id, created_at) in [
+            ("plain", "2026-11-02 00:00:00"),
+            ("utc", "2026-11-02T23:59:59.123Z"),
+            ("offset-in", "2026-11-01T23:30:00-01:00"),
+            ("offset-out", "2026-11-02T00:30:00+01:00"),
+            ("next-day", "2026-11-03 00:00:00"),
+        ] {
+            sqlx::query(
+                "INSERT INTO archives (id, title, path, file_hash, file_size, page_count, created_at)
+                 VALUES (?, ?, ?, ?, 1, 1, ?)",
+            )
+            .bind(id)
+            .bind(id)
+            .bind(format!("/books/{id}.cbz"))
+            .bind(format!("hash-{id}"))
+            .bind(created_at)
+            .execute(&pool)
+            .await
+            .expect("insert date sample");
+        }
+        let response = ArchiveQueryService::new(pool)
+            .query_archives(
+                ArchiveFilters {
+                    created_after: Some("2026-11-02".into()),
+                    created_before: Some("2026-11-02".into()),
+                    ..ArchiveFilters::default()
+                },
+                PaginationParams {
+                    page_numb: 1,
+                    page_size: 20,
+                    sort_by: Some("title".into()),
+                    sort_order: Some("asc".into()),
+                },
+                QueryOptions::default(),
+            )
+            .await
+            .expect("execute archive UTC date range");
+        assert_eq!(response.total, 3);
+        assert_eq!(
+            response
+                .data
+                .iter()
+                .map(|archive| archive.id.as_str())
+                .collect::<Vec<_>>(),
+            ["offset-in", "plain", "utc"]
+        );
     }
 
     #[tokio::test]
