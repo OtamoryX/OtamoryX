@@ -31,7 +31,7 @@
     </div>
 
     <!-- 主内容区 -->
-    <main
+    <main ref="libraryScrollSurface"
       :class="[
         'pt-14 pb-[calc(env(safe-area-inset-bottom,0px)+4rem)] md:pt-14 md:pb-4',
       ]"
@@ -50,7 +50,7 @@
           :max-file-size="advancedFilters.maxFileSize"
           :created-after="advancedFilters.createdAfter"
           :created-before="advancedFilters.createdBefore"
-          @open-archive="(archiveId, recommendationSessionId, recommendationPosition) => openReader(archiveId, undefined, recommendationSessionId, recommendationPosition)"
+          @open-archive="(archiveId, recommendationSessionId, recommendationPosition, cover) => openReader(archiveId, undefined, recommendationSessionId, recommendationPosition, cover)"
           @archive-contextmenu="handleArchiveContextMenu"
         />
 
@@ -471,7 +471,7 @@
               :progress-percentage="
                 progressData.get(archive.id)?.progressPercentage
               "
-              @click="openReader(archive.id)"
+              @click="(cover) => openReader(archive.id, undefined, undefined, undefined, cover)"
               @tag-click="handleTagClick"
               @contextmenu="handleArchiveContextMenu"
             />
@@ -797,6 +797,8 @@
 
 <script setup lang="ts">
 import { getScrollBehavior } from "@/utils/motion";
+import { startBookOpen } from "@/utils/bookTransition";
+import { useScrollBoundaryFeedback } from "@/composables/useScrollBoundaryFeedback";
 import {
   ref,
   computed,
@@ -2032,9 +2034,13 @@ const handleEditCategory = (category: Category) => {
   showEditCategoryModal.value = true;
 };
 
-const openReader = (archiveId: string, collectionId?: string, recommendationSessionId?: string, recommendationPosition?: number) => {
+const libraryScrollSurface = ref<HTMLElement | null>(null);
+useScrollBoundaryFeedback(libraryScrollSurface);
+
+const openReader = (archiveId: string, collectionId?: string, recommendationSessionId?: string, recommendationPosition?: number, cover?: HTMLElement | null) => {
   saveViewSnapshot();
-  router.push({
+  const cancelOpening = startBookOpen(cover);
+  void router.push({
     name: "reader",
     params: { id: archiveId },
     query: {
@@ -2042,7 +2048,7 @@ const openReader = (archiveId: string, collectionId?: string, recommendationSess
       ...(recommendationSessionId ? { recommendationSessionId } : {}),
       ...(recommendationPosition != null ? { recommendationPosition: String(recommendationPosition) } : {}),
     },
-  });
+  }).then((failure) => { if (failure) cancelOpening(); }).catch(() => cancelOpening());
 };
 
 const openReaderInNewTab = (archiveId: string) => {

@@ -1,6 +1,6 @@
 [package]
 name = "otamoryx-server"
-version = "0.1.0+20261130.4"
+version = "0.1.0+20261201.1"
 edition = "2021"
 rust-version = "1.95"
 authors = ["OtamoryX Contributors"]

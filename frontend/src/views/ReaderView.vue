@@ -164,7 +164,7 @@
       </div>
 
       <!-- 加载占位符 -->
-      <LoadingPlaceholder v-if="showLoadingPlaceholder" />
+      <LoadingPlaceholder v-if="showLoadingPlaceholder || (!hasDecodedOpeningPage && !error)" />
 
       <transition name="book-switch-notice">
         <div v-if="collectionSwitchNotice" class="pointer-events-none absolute inset-0 z-40 flex items-center justify-center bg-black/35 px-6 backdrop-blur-[1px]">
@@ -638,6 +638,7 @@
 </template>
 
 <script setup lang="ts">
+import { notifyReaderPageReady, cancelBookOpen } from "@/utils/bookTransition";
 import { ref, computed, onMounted, onUnmounted, watch } from "vue";
 import { useRoute, useRouter, onBeforeRouteLeave, onBeforeRouteUpdate } from "vue-router";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/vue-query";
@@ -714,6 +715,7 @@ const recommendationPosition = computed(() => typeof route.query.recommendationP
 const currentPage = ref(1);
 const totalPages = ref(1);
 const isLoading = ref(false);
+const hasDecodedOpeningPage = ref(false);
 const isCollectionSwitching = ref(false);
 const collectionSwitchNotice = ref<{
   archiveId: string;
@@ -1126,6 +1128,7 @@ const preloadedPages = ref<Set<number>>(new Set());
 const preloadedUrls = ref<Map<number, string>>(new Map());
 
 const clearArchivePageResources = () => {
+  hasDecodedOpeningPage.value = false;
   readerResourceEpoch++;
   pageLoadRequestId.value++;
   const urls = new Set<string>();
@@ -2150,6 +2153,8 @@ const handleImageLoad = (event: Event) => {
   }
 
   if (allCurrentPagesLoaded) {
+    hasDecodedOpeningPage.value = true;
+    notifyReaderPageReady();
     // 当前显示的所有页面加载完成后，启动预加载
     setTimeout(() => {
       preloadPages();
@@ -2404,6 +2409,7 @@ onMounted(() => {
 });
 
 onUnmounted(() => {
+  cancelBookOpen();
   readerDisposed = true;
   readerResourceEpoch++;
   // 立即保存当前进度（不使用防抖）

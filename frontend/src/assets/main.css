@@ -8,18 +8,20 @@
   --motion-enter: 240ms;
   --motion-exit: 160ms;
   --bg-primary: #fafafa;
-  --bg-secondary: #f3f4f5;
-  --bg-tertiary: #e9ebee;
+  --bg-secondary: #eef0f3;
+  --bg-tertiary: #e5e8ed;
   --bg-card: #ffffff;
   --text-primary: #242830;
   --text-secondary: #555d69;
-  --text-tertiary: #626975;
-  --border: #dce0e5;
+  --text-tertiary: #606773;
+  --border: #dde1e7;
   --accent: #3f5fb6;
   --accent-ink: #3f5fb6;
   --accent-hover: #304e9d;
   --error-ink: #b4232c;
   --shadow: rgba(20, 24, 32, 0.06);
+  --shadow-card: 0 1px 2px rgba(19, 24, 32, 0.04), 0 1px 1px rgba(19, 24, 32, 0.03);
+  --shadow-card-hover: 0 2px 4px rgba(19, 24, 32, 0.05), 0 12px 28px rgba(19, 24, 32, 0.08);
   --header-bg: #22262d;
   --header-text: #f1f3f5;
   --header-muted: #b4bbc6;
@@ -30,18 +32,20 @@
 [data-theme="dark"] {
   color-scheme: dark;
   --bg-primary: #1b1e23;
-  --bg-secondary: #16181c;
-  --bg-tertiary: #2b3038;
-  --bg-card: #20242a;
+  --bg-secondary: #14161a;
+  --bg-tertiary: #262c35;
+  --bg-card: #1d2128;
   --text-primary: #e9ecf0;
   --text-secondary: #b1b8c3;
   --text-tertiary: #989fac;
-  --border: #363d48;
+  --border: #333b47;
   --accent: #4b68bd;
   --accent-ink: #a9bff9;
   --accent-hover: #3e5aab;
   --error-ink: #f49da1;
   --shadow: rgba(0, 0, 0, 0.2);
+  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.18);
+  --shadow-card-hover: 0 2px 6px rgba(0, 0, 0, 0.24), 0 16px 32px rgba(0, 0, 0, 0.22);
   --header-bg: #171a1f;
   --header-text: #e9ecf0;
   --header-muted: #b1b8c3;
@@ -108,8 +112,21 @@ input, textarea {
   transition-timing-function: var(--motion-ease);
 }
 
+/* Local color utilities must not remove the shared press/release transition. */
+button.transition-colors,
+.app-header nav a.transition-colors {
+  transition-property: background-color, border-color, color, opacity, box-shadow, scale;
+  transition-duration: var(--motion-fast);
+  transition-timing-function: var(--motion-ease);
+}
+
 :where(button:not(.archive-open):not(:disabled):not([aria-disabled="true"]):not([aria-busy="true"]), .app-header nav a):active {
   scale: 0.98;
+  transition-duration: 80ms;
+}
+
+button.transition-colors:not(:disabled):not([aria-disabled="true"]):not([aria-busy="true"]):active,
+.app-header nav a.transition-colors:active {
   transition-duration: 80ms;
 }
 
@@ -127,5 +144,6 @@ input, textarea {
     transition-duration: 80ms !important;
     scroll-behavior: auto !important;
   }
+  .archive-card:hover { box-shadow: var(--shadow-card); }
   :where(button, .app-header nav a):active { scale: 1; }
 }

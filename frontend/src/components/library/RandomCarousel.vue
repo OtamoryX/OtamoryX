@@ -85,7 +85,7 @@
           >
             <ArchiveThumbnailCard
               :archive="archive"
-              @click="$emit('open-archive', archive.id, data?.sessionId, position)"
+              @click="(cover) => $emit('open-archive', archive.id, data?.sessionId, position, cover)"
               @contextmenu="$emit('archive-contextmenu', $event, archive, data?.sessionId, position)"
             />
           </div>
@@ -131,7 +131,7 @@ const props = withDefaults(defineProps<Props>(), {
 })
 
 defineEmits<{
-  'open-archive': [archiveId: string, recommendationSessionId?: string, recommendationPosition?: number]
+  'open-archive': [archiveId: string, recommendationSessionId?: string, recommendationPosition?: number, cover?: HTMLElement | null]
   'archive-contextmenu': [event: MouseEvent, archive: Archive, recommendationSessionId?: string, recommendationPosition?: number]
 }>()
 

@@ -1,6 +1,6 @@
 <template>
   <div
-    class="archive-card relative bg-[var(--bg-card)] border border-[var(--border)] rounded-xl cursor-pointer hover:border-[var(--accent)] transition-colors duration-150 overflow-hidden"
+    class="archive-card relative bg-[var(--bg-card)] border border-[var(--border)] rounded-[14px] shadow-[var(--shadow-card)] cursor-pointer hover:border-[var(--accent)] hover:shadow-[var(--shadow-card-hover)] transition-[border-color,box-shadow] duration-200 overflow-hidden"
     @click="handleClick"
     @contextmenu.prevent="handleContextMenu"
     @touchstart="handleTouchStart"
@@ -34,7 +34,7 @@
     </div>
 
     <!-- 封面图片（中间）-->
-    <div class="relative mx-2 sm:mx-3 aspect-[2/3] bg-[var(--bg-tertiary)] overflow-hidden rounded-md">
+    <div class="relative mx-2 sm:mx-3 aspect-[2/3] bg-[var(--bg-tertiary)] overflow-hidden rounded-md" :data-book-id="archive.id">
       <div
         v-if="hasNewTag"
         class="absolute bottom-2 right-2 z-[1] rounded bg-[var(--bg-card)] px-2 py-1 text-[11px] leading-4 font-medium text-[var(--text-primary)]"
@@ -97,7 +97,7 @@
           v-for="tag in displayTags"
           type="button"
           :key="tag.id"
-          class="tag-chip relative z-20 max-w-[96px] truncate rounded px-2 py-0 text-xs leading-6 bg-[var(--bg-tertiary)] text-[var(--text-secondary)] transition-colors hover:text-[var(--text-primary)]"
+          class="tag-chip relative z-20 max-w-[96px] truncate rounded-md px-2 py-0 text-xs leading-6 bg-[var(--bg-tertiary)] text-[var(--text-secondary)] transition-colors hover:text-[var(--text-primary)]"
           :title="tagDisplayText(tag)"
           :aria-label="`按标签筛选：${tagDisplayText(tag)}`"
           @click.stop="emit('tag-click', tag)"
@@ -129,7 +129,7 @@ interface Props {
 const props = defineProps<Props>();
 const titleDisplayStore = useTitleDisplayStore();
 const emit = defineEmits<{
-  click: [];
+  click: [cover: HTMLElement | null];
   "tag-click": [tag: Tag];
   contextmenu: [event: MouseEvent, archive: Archive];
 }>();
@@ -202,11 +202,12 @@ const handleContextMenu = (event: MouseEvent) => {
   emit('contextmenu', event, props.archive);
 };
 
-const handleClick = () => {
+const handleClick = (event?: Event) => {
   if (touchStartTime.value > 0 && Date.now() - touchStartTime.value >= LONG_PRESS_DURATION) {
     return;
   }
-  emit('click');
+  const card = event?.currentTarget instanceof HTMLElement ? event.currentTarget.closest('.archive-card') : null;
+  emit('click', card?.querySelector<HTMLElement>('[data-book-id]') ?? null);
 };
 
 const handleTouchStart = (event: TouchEvent) => {

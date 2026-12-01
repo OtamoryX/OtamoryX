@@ -50,10 +50,11 @@
     </button>
 
     <!-- 下拉面板 -->
-    <Transition name="category-menu">
       <div
-        v-if="isOpen"
-        class="absolute top-full right-0 mt-2 w-80 max-w-[calc(100vw-2rem)] bg-[var(--bg-card)] border border-[var(--border)] rounded-lg shadow-xl z-50 overflow-hidden"
+        :class="{ 'is-open': isOpen }"
+        :aria-hidden="!isOpen"
+        :inert="isOpen ? undefined : true"
+        class="category-menu absolute top-full right-0 mt-2 w-80 max-w-[calc(100vw-2rem)] bg-[var(--bg-card)] border border-[var(--border)] rounded-lg shadow-xl z-50 overflow-hidden"
       >
         <!-- 标题栏 -->
         <div
@@ -251,23 +252,13 @@
           </button>
         </div>
       </div>
-    </Transition>
 
-    <!-- 遮罩层 -->
-    <Transition
-      enter-active-class="transition-opacity duration-200"
-      enter-from-class="opacity-0"
-      enter-to-class="opacity-100"
-      leave-active-class="transition-opacity duration-150"
-      leave-from-class="opacity-100"
-      leave-to-class="opacity-0"
-    >
-      <div
-        v-if="isOpen"
-        class="fixed inset-0 z-40"
-        @click="closeDropdown"
-      />
-    </Transition>
+    <!-- Invisible outside-click target must disappear immediately on close. -->
+    <div
+      v-if="isOpen"
+      class="fixed inset-0 z-40"
+      @click="closeDropdown"
+    />
   </div>
 </template>
 
@@ -355,11 +346,29 @@ onUnmounted(() => {
 </script>
 
 <style scoped>
-.category-menu-enter-active { transform-origin: top right; transition: opacity var(--motion-enter) var(--motion-ease), transform var(--motion-enter) var(--motion-ease); }
-.category-menu-leave-active { transition: opacity var(--motion-exit) ease, transform var(--motion-exit) ease; }
-.category-menu-enter-from, .category-menu-leave-to { opacity: 0; transform: translateY(-4px) scale(0.985); }
+.category-menu {
+  transform-origin: top right;
+  opacity: 0;
+  transform: translateY(-4px) scale(0.985);
+  visibility: hidden;
+  pointer-events: none;
+  transition: opacity var(--motion-exit) ease, transform var(--motion-exit) ease, visibility 0s var(--motion-exit);
+}
+.category-menu.is-open {
+  opacity: 1;
+  transform: translateY(0) scale(1);
+  visibility: visible;
+  pointer-events: auto;
+  transition: opacity var(--motion-enter) var(--motion-ease), transform var(--motion-enter) var(--motion-ease), visibility 0s;
+}
 @media (prefers-reduced-motion: reduce) {
-  .category-menu-enter-from, .category-menu-leave-to { transform: none; }
+  .category-menu, .category-menu.is-open {
+    transform: none;
+    transition-property: opacity, visibility !important;
+    transition-duration: 80ms, 0s !important;
+  }
+  .category-menu { transition-delay: 0s, 80ms; }
+  .category-menu.is-open { transition-delay: 0s, 0s; }
 }
 
 /* 滚动条样式 */
