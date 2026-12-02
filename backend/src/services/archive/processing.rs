@@ -46,17 +46,62 @@ impl ArchiveProcessingService {
         }
         debug!("Archive format is supported");
 
+        // Hash before extraction so an already indexed or already-confirmed unreadable file does
+        // not pay the decompression cost on every startup scan.
+        let hash_path = path.to_path_buf();
+        let input_hash = tokio::task::spawn_blocking(move || {
+            ArchiveService::new().calculate_file_hash(&hash_path)
+        })
+        .await
+        .context("archive hash task panicked")??;
+        if self.archive_hash_exists(&input_hash).await? {
+            warn!("Archive is a duplicate, skipping: {}", path.display());
+            return Err(anyhow::anyhow!("Archive is a duplicate"));
+        }
+        if let Some(error_kind) = self.known_scan_failure(path, &input_hash).await? {
+            debug!(
+                "Skipping previously unreadable archive ({}): {}",
+                error_kind,
+                path.display()
+            );
+            return Err(anyhow::anyhow!(
+                "Archive is a known unreadable file: {error_kind}"
+            ));
+        }
+
         // 处理档案
         debug!("Starting archive processing...");
-        let archive_info = match self.archive_service.process_archive(path).await {
+        let archive_info = match self
+            .archive_service
+            .process_archive_with_hash(path, Some(input_hash.clone()))
+            .await
+        {
             Ok(info) => {
                 debug!(
                     "Archive processing successful - Pages: {}, Size: {} bytes, Hash: {}",
                     info.page_count, info.file_size, info.hash
                 );
+                if let Err(error) = self.clear_scan_failure(path).await {
+                    warn!(
+                        "Failed to clear scan failure for {}: {error:#}",
+                        path.display()
+                    );
+                }
                 info
             }
             Err(e) => {
+                let message = format!("{e:#}");
+                if let Some(error_kind) = permanent_archive_error_kind(&message) {
+                    if let Err(cache_error) = self
+                        .record_scan_failure(path, &input_hash, error_kind, &message)
+                        .await
+                    {
+                        warn!(
+                            "Failed to record permanent scan failure for {}: {cache_error:#}",
+                            path.display()
+                        );
+                    }
+                }
                 warn!("Archive processing failed: {:?}", e);
                 return Err(e).context("Failed to process archive");
             }
@@ -368,6 +413,59 @@ impl ArchiveProcessingService {
         Ok(archives)
     }
 
+    async fn archive_hash_exists(&self, hash: &str) -> Result<bool> {
+        Ok(sqlx::query_scalar::<_, i64>(
+            "SELECT EXISTS (SELECT 1 FROM archives WHERE file_hash = ?)",
+        )
+        .bind(hash)
+        .fetch_one(&self.db)
+        .await?
+            != 0)
+    }
+
+    async fn known_scan_failure(&self, path: &Path, input_hash: &str) -> Result<Option<String>> {
+        Ok(sqlx::query_scalar::<_, String>(
+            "SELECT error_kind FROM archive_scan_failures WHERE path = ? AND input_hash = ?",
+        )
+        .bind(path.to_string_lossy().as_ref())
+        .bind(input_hash)
+        .fetch_optional(&self.db)
+        .await?)
+    }
+
+    async fn record_scan_failure(
+        &self,
+        path: &Path,
+        input_hash: &str,
+        error_kind: &str,
+        last_error: &str,
+    ) -> Result<()> {
+        sqlx::query(
+            "INSERT INTO archive_scan_failures (path, input_hash, error_kind, last_error, attempted_at)
+             VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP)
+             ON CONFLICT(path) DO UPDATE SET
+                input_hash = excluded.input_hash,
+                error_kind = excluded.error_kind,
+                last_error = excluded.last_error,
+                attempted_at = CURRENT_TIMESTAMP",
+        )
+        .bind(path.to_string_lossy().as_ref())
+        .bind(input_hash)
+        .bind(error_kind)
+        .bind(last_error)
+        .execute(&self.db)
+        .await?;
+        Ok(())
+    }
+
+    async fn clear_scan_failure(&self, path: &Path) -> Result<()> {
+        sqlx::query("DELETE FROM archive_scan_failures WHERE path = ?")
+            .bind(path.to_string_lossy().as_ref())
+            .execute(&self.db)
+            .await?;
+        Ok(())
+    }
+
     async fn check_for_duplicates(&self, archive_info: &ArchiveInfo) -> Result<bool> {
         let hash_duplicate = sqlx::query!(
             "SELECT COUNT(*) as count FROM archives WHERE file_hash = ?",
@@ -529,6 +627,21 @@ impl ArchiveProcessingService {
     }
 }
 
+fn permanent_archive_error_kind(message: &str) -> Option<&'static str> {
+    let message = message.to_ascii_lowercase();
+    if message.contains("archive file is empty") {
+        Some("empty_archive")
+    } else if message.contains("invalid checksum")
+        || message.contains("could not find eocd")
+        || message.contains("invalid zip archive")
+        || message.contains("corrupt archive")
+    {
+        Some("corrupt_archive")
+    } else {
+        None
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -601,6 +714,97 @@ mod tests {
             .unwrap();
         assert!(remaining.is_empty());
         std::fs::remove_dir_all(temp).unwrap();
+    }
+
+    #[tokio::test]
+    async fn known_unreadable_archive_is_skipped_until_content_changes() {
+        let pool = scan_test_pool().await;
+        let temp = std::env::temp_dir().join(format!("otamoryx-scan-test-{}", Uuid::new_v4()));
+        std::fs::create_dir_all(&temp).unwrap();
+        let path = temp.join("broken.zip");
+        std::fs::write(&path, b"first broken bytes").unwrap();
+        let service = ArchiveProcessingService::new(pool.clone());
+        let first = service.process_new_archive(&path).await.unwrap_err();
+        assert!(!first.to_string().contains("known unreadable"));
+        let recorded: (String, String) = sqlx::query_as(
+            "SELECT input_hash, error_kind FROM archive_scan_failures WHERE path = ?",
+        )
+        .bind(path.to_string_lossy().as_ref())
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(recorded.1, "corrupt_archive");
+        let second = service.process_new_archive(&path).await.unwrap_err();
+        assert!(second.to_string().contains("known unreadable"));
+
+        std::fs::write(&path, b"different broken bytes").unwrap();
+        let changed = service.process_new_archive(&path).await.unwrap_err();
+        assert!(!changed.to_string().contains("known unreadable"));
+        let updated: String =
+            sqlx::query_scalar("SELECT input_hash FROM archive_scan_failures WHERE path = ?")
+                .bind(path.to_string_lossy().as_ref())
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_ne!(updated, recorded.0);
+        std::fs::remove_dir_all(temp).unwrap();
+    }
+
+    #[tokio::test]
+    async fn duplicate_hash_is_rejected_before_archive_processing() {
+        let pool = scan_test_pool().await;
+        let temp = std::env::temp_dir().join(format!("otamoryx-scan-test-{}", Uuid::new_v4()));
+        std::fs::create_dir_all(&temp).unwrap();
+        let path = temp.join("duplicate.zip");
+        std::fs::write(&path, b"same bytes").unwrap();
+        let hash = ArchiveService::new().calculate_file_hash(&path).unwrap();
+        sqlx::query(
+            "INSERT INTO archives (id,title,path,file_hash,file_size,page_count)
+             VALUES ('existing','Existing','/elsewhere.zip',?,1,1)",
+        )
+        .bind(&hash)
+        .execute(&pool)
+        .await
+        .unwrap();
+        let error = ArchiveProcessingService::new(pool.clone())
+            .process_new_archive(&path)
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("duplicate"));
+        let failure_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM archive_scan_failures")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(failure_count, 0);
+        std::fs::remove_dir_all(temp).unwrap();
+    }
+
+    #[tokio::test]
+    async fn normalized_tag_lookup_index_is_migrated() {
+        let pool = scan_test_pool().await;
+        let index: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type='index' AND name='idx_tags_normalized_name_namespace'",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(index, 1);
+    }
+
+    #[test]
+    fn only_known_corruption_is_cached_as_permanent() {
+        assert_eq!(
+            permanent_archive_error_kind("Archive file is empty"),
+            Some("empty_archive")
+        );
+        assert_eq!(
+            permanent_archive_error_kind("invalid Zip archive: Could not find EOCD"),
+            Some("corrupt_archive")
+        );
+        assert_eq!(
+            permanent_archive_error_kind("Permission denied while reading archive"),
+            None
+        );
     }
 
     #[tokio::test]

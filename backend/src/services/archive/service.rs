@@ -12,6 +12,16 @@ impl ArchiveService {
     }
 
     pub async fn process_archive<P: AsRef<Path>>(&self, archive_path: P) -> Result<ArchiveInfo> {
+        self.process_archive_with_hash(archive_path, None).await
+    }
+
+    /// Process an archive while reusing the hash already computed by the scanner. This avoids
+    /// hashing the same file twice when the caller needs the hash for duplicate detection first.
+    pub async fn process_archive_with_hash<P: AsRef<Path>>(
+        &self,
+        archive_path: P,
+        precomputed_hash: Option<String>,
+    ) -> Result<ArchiveInfo> {
         let path = archive_path.as_ref().to_path_buf();
         info!("Processing archive: {}", path.display());
 
@@ -67,28 +77,34 @@ impl ArchiveService {
                 }
             };
 
-            // 计算文件哈希
-            info!("Calculating file hash...");
-            let hash = {
-                use sha2::{Digest, Sha256};
-                use std::fs::File;
-                use std::io::Read;
+            // 计算或复用文件哈希
+            let hash = match precomputed_hash {
+                Some(hash) => hash,
+                None => {
+                    info!("Calculating file hash...");
+                    let hash = {
+                        use sha2::{Digest, Sha256};
+                        use std::fs::File;
+                        use std::io::Read;
 
-                let mut file = File::open(&result_path).with_context(|| {
-                    format!("Failed to open file for hashing: {}", result_path.display())
-                })?;
-                let mut hasher = Sha256::new();
-                let mut buffer = [0u8; 8192];
-                loop {
-                    let bytes_read = file.read(&mut buffer)?;
-                    if bytes_read == 0 {
-                        break;
-                    }
-                    hasher.update(&buffer[..bytes_read]);
+                        let mut file = File::open(&result_path).with_context(|| {
+                            format!("Failed to open file for hashing: {}", result_path.display())
+                        })?;
+                        let mut hasher = Sha256::new();
+                        let mut buffer = [0u8; 8192];
+                        loop {
+                            let bytes_read = file.read(&mut buffer)?;
+                            if bytes_read == 0 {
+                                break;
+                            }
+                            hasher.update(&buffer[..bytes_read]);
+                        }
+                        format!("{:x}", hasher.finalize())
+                    };
+                    info!("File hash: {}", hash);
+                    hash
                 }
-                format!("{:x}", hasher.finalize())
             };
-            info!("File hash: {}", hash);
 
             // 生成缩略图
             info!("Generating thumbnail...");
