@@ -1,3 +1,4 @@
+use super::is_trash_path;
 use crate::models::ScanSettings;
 use crate::services::archive::{ArchiveCacheService, ArchiveProcessingService, ArchiveService};
 use anyhow::{Context, Result};
@@ -193,7 +194,7 @@ impl FileMonitorService {
 
                 // Trash moves are initiated by the application. Processing
                 // either side as a library change races the trash transaction.
-                if Self::is_trash_path(from_path) || Self::is_trash_path(to_path) {
+                if is_trash_path(from_path) || is_trash_path(to_path) {
                     debug!(
                         "Ignoring internal trash rename: {} -> {}",
                         from_path.display(),
@@ -221,7 +222,7 @@ impl FileMonitorService {
         }
 
         for path in &event.paths {
-            if Self::is_trash_path(path) {
+            if is_trash_path(path) {
                 debug!("Ignoring internal trash path: {}", path.display());
                 continue;
             }
@@ -501,11 +502,6 @@ impl FileMonitorService {
             }
         }
         false
-    }
-
-    fn is_trash_path(path: &Path) -> bool {
-        path.components()
-            .any(|component| component.as_os_str() == ".otamoryx-trash")
     }
 
     /// 获取当前监控状态

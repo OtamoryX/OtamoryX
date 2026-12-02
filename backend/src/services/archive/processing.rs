@@ -8,6 +8,7 @@ use tokio::sync::Semaphore;
 use tracing::{debug, info, warn};
 use uuid::Uuid;
 
+use crate::infrastructure::filesystem::is_trash_path;
 use crate::models::Archive;
 use crate::services::archive::service::{ArchiveInfo, ArchiveService};
 use crate::services::content_analysis::service::ContentAnalysisService;
@@ -31,6 +32,7 @@ impl ArchiveProcessingService {
 
     pub async fn process_new_archive<P: AsRef<Path>>(&self, archive_path: P) -> Result<Archive> {
         let path = archive_path.as_ref();
+        anyhow::ensure!(!is_trash_path(path), "Cannot import archives from trash");
         info!("Processing new archive: {}", path.display());
 
         // 检查文件格式
@@ -197,6 +199,7 @@ impl ArchiveProcessingService {
         for entry in walkdir::WalkDir::new(dir)
             .follow_links(false)
             .into_iter()
+            .filter_entry(|entry| !is_trash_path(entry.path()))
             .filter_map(|e| e.ok())
         {
             if !entry.file_type().is_file() {
@@ -251,11 +254,10 @@ impl ArchiveProcessingService {
         }
 
         // === 阶段4: 清理磁盘上已删除的文件（仅当前扫描目录下的） ===
-        let dir_prefix = dir.to_string_lossy().to_string();
         let missing_ids: Vec<String> = id_by_path
             .iter()
             .filter(|(path, _)| {
-                path.starts_with(&dir_prefix) && !found_paths.contains(path.as_str())
+                Path::new(path).starts_with(dir) && !found_paths.contains(path.as_str())
             })
             .map(|(_, id)| id.clone())
             .collect();
@@ -479,6 +481,7 @@ impl ArchiveProcessingService {
         for entry in walkdir::WalkDir::new(dir)
             .follow_links(false)
             .into_iter()
+            .filter_entry(|entry| !is_trash_path(entry.path()))
             .filter_map(|e| e.ok())
         {
             if entry.file_type().is_file() {
@@ -523,5 +526,94 @@ impl ArchiveProcessingService {
         }
 
         Ok(processed)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sqlx::sqlite::SqlitePoolOptions;
+
+    async fn scan_test_pool() -> Pool<Sqlite> {
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        crate::database::run_sqlite_migrations(&pool).await.unwrap();
+        pool
+    }
+
+    #[test]
+    fn scan_walk_skips_trash_subtrees() {
+        let temp = std::env::temp_dir().join(format!("otamoryx-scan-test-{}", Uuid::new_v4()));
+        std::fs::create_dir_all(temp.join(".otamoryx-trash/nested")).unwrap();
+        std::fs::create_dir_all(temp.join("visible/nested")).unwrap();
+        std::fs::write(temp.join(".otamoryx-trash/book.cbz"), b"trash").unwrap();
+        std::fs::write(
+            temp.join(".otamoryx-trash/nested/book.cbz"),
+            b"nested trash",
+        )
+        .unwrap();
+        std::fs::write(temp.join("visible/book.cbz"), b"book").unwrap();
+        let seen: Vec<_> = walkdir::WalkDir::new(&temp)
+            .follow_links(false)
+            .into_iter()
+            .filter_entry(|entry| !is_trash_path(entry.path()))
+            .filter_map(|entry| entry.ok())
+            .filter(|entry| entry.file_type().is_file())
+            .map(|entry| entry.file_name().to_string_lossy().to_string())
+            .collect();
+        assert_eq!(seen, ["book.cbz"]);
+        std::fs::remove_dir_all(temp).unwrap();
+    }
+
+    #[tokio::test]
+    async fn scan_does_not_import_trash_and_removes_stale_library_records() {
+        let pool = scan_test_pool().await;
+        let temp = std::env::temp_dir().join(format!("otamoryx-scan-test-{}", Uuid::new_v4()));
+        let trash = temp.join(".otamoryx-trash");
+        std::fs::create_dir_all(&trash).unwrap();
+        std::fs::write(trash.join("book.cbz"), b"trash").unwrap();
+        std::fs::write(temp.join("invalid.cbz"), b"not an archive").unwrap();
+        for (id, path) in [
+            ("trash", trash.join("book.cbz")),
+            ("removed", temp.join("removed.cbz")),
+        ] {
+            sqlx::query("INSERT INTO archives (id,title,path,file_hash,file_size,page_count) VALUES (?,?,?,?,1,1)")
+                .bind(id)
+                .bind(id)
+                .bind(path.to_string_lossy().as_ref())
+                .bind(format!("hash-{id}"))
+                .execute(&pool)
+                .await
+                .unwrap();
+        }
+
+        let imported = ArchiveProcessingService::new(pool.clone())
+            .scan_directory(&temp)
+            .await
+            .unwrap();
+        assert!(imported.is_empty());
+        let remaining: Vec<String> = sqlx::query_scalar("SELECT id FROM archives ORDER BY id")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+        assert!(remaining.is_empty());
+        std::fs::remove_dir_all(temp).unwrap();
+    }
+
+    #[tokio::test]
+    async fn process_new_archive_rejects_trash_paths_before_reading_the_file() {
+        let pool = scan_test_pool().await;
+        let path = std::env::temp_dir()
+            .join("otamoryx-scan-test")
+            .join(".otamoryx-trash")
+            .join("missing.cbz");
+        let error = ArchiveProcessingService::new(pool)
+            .process_new_archive(&path)
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("trash"));
     }
 }
