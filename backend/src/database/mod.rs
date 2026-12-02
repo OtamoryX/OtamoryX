@@ -205,6 +205,71 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn rounded_score_recovery_preserves_job_identity_attempts_and_reservations() {
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        let mut migrator = sqlx::migrate!("./migrations/sqlite");
+        migrator.migrations = std::borrow::Cow::Owned(
+            migrator
+                .migrations
+                .iter()
+                .filter(|migration| migration.version <= 45)
+                .cloned()
+                .collect(),
+        );
+        migrator.run(&pool).await.unwrap();
+        sqlx::query("INSERT INTO tags(id,name,namespace) VALUES ('a','garden','general'),('b','meadow','general')")
+            .execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO ai_processing_queue(id,job_type,status,attempts,last_error,completed_at) VALUES
+            ('recover','tag_relation_jev','failed',4,'JEV reverse Score output is invalid: Score does not match its probability-weighted position',CURRENT_TIMESTAMP),
+            ('other-error','tag_relation_jev','failed',4,'HTTP 401',CURRENT_TIMESTAMP),
+            ('other-task','title_translation','failed',4,'Score does not match its probability-weighted position',CURRENT_TIMESTAMP)")
+            .execute(&pool).await.unwrap();
+        sqlx::query(
+            "INSERT INTO ai_job_attempts(id,job_id,attempt_number,finished_at,outcome,error)
+            VALUES ('attempt','recover',4,CURRENT_TIMESTAMP,'dead_letter','original error')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query("INSERT INTO tag_relation_pair_reservations(tag_a_id,tag_b_id,input_hash,scorer_version,queue_job_id)
+            VALUES ('a','b','hash','version','recover')").execute(&pool).await.unwrap();
+        run_sqlite_migrations(&pool).await.unwrap();
+        let recovered: (String,i64,Option<String>,String) = sqlx::query_as(
+            "SELECT status,attempts,completed_at,last_error FROM ai_processing_queue WHERE id='recover'")
+            .fetch_one(&pool).await.unwrap();
+        assert_eq!(
+            (recovered.0.as_str(), recovered.1, recovered.2),
+            ("pending", 4, None)
+        );
+        assert!(recovered.3.contains("probability-weighted"));
+        let reserved: String =
+            sqlx::query_scalar("SELECT queue_job_id FROM tag_relation_pair_reservations")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(reserved, "recover");
+        let attempt: (String, String) =
+            sqlx::query_as("SELECT outcome,error FROM ai_job_attempts WHERE id='attempt'")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(
+            attempt,
+            ("dead_letter".to_string(), "original error".to_string())
+        );
+        let other_failed: i64 =
+            sqlx::query_scalar("SELECT count(*) FROM ai_processing_queue WHERE status='failed'")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(other_failed, 2);
+    }
+
+    #[tokio::test]
     async fn queue_read_path_migration_preserves_feature_intent_and_terminal_audit() {
         let pool = SqlitePoolOptions::new()
             .max_connections(1)

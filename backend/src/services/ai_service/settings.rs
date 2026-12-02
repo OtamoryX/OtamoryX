@@ -4,10 +4,19 @@ use crate::models::{
 };
 
 pub async fn load_ai_settings(pool: &Pool<Sqlite>) -> Result<AISettings> {
-    let stored_raw = sqlx::query_scalar::<_, String>("SELECT value FROM settings WHERE key = ?")
-        .bind(SETTINGS_KEY)
-        .fetch_optional(pool)
-        .await?;
+    // Read the configuration and its separately stored credentials from one database snapshot.
+    let rows = sqlx::query(
+        "SELECT key, value FROM settings WHERE key IN (?, ?) OR key LIKE 'ai_connection_api_key:%'",
+    )
+    .bind(SETTINGS_KEY)
+    .bind(JEV_API_KEY_SETTINGS_KEY)
+    .fetch_all(pool)
+    .await?;
+    let mut stored_values = rows
+        .into_iter()
+        .map(|row| (row.get::<String, _>("key"), row.get::<String, _>("value")))
+        .collect::<std::collections::HashMap<_, _>>();
+    let stored_raw = stored_values.remove(SETTINGS_KEY);
     let mut settings: AISettings = stored_raw
         .as_deref()
         .map(deserialize_stored_settings)
@@ -17,30 +26,21 @@ pub async fn load_ai_settings(pool: &Pool<Sqlite>) -> Result<AISettings> {
     normalize_execution_settings(&mut settings);
     normalize_profiles(&mut settings)?;
     for profile in &mut settings.profiles {
-        let stored_key =
-            sqlx::query_scalar::<_, String>("SELECT value FROM settings WHERE key = ?")
-                .bind(profile_api_key_settings_key(&profile.id))
-                .fetch_optional(pool)
-                .await?;
-        profile.connection.api_key = stored_key;
+        profile.connection.api_key = stored_values
+            .get(&profile_api_key_settings_key(&profile.id))
+            .cloned();
         profile.connection.api_key_configured =
             configured_api_key_for_connection(&profile.connection).is_some();
     }
-    let mut jev_api_key =
-        sqlx::query_scalar::<_, String>("SELECT value FROM settings WHERE key = ?")
-            .bind(JEV_API_KEY_SETTINGS_KEY)
-            .fetch_optional(pool)
-            .await?;
+    let mut jev_api_key = stored_values.get(JEV_API_KEY_SETTINGS_KEY).cloned();
     // The old lane borrowed a selected profile key. Copy it once into the independent JEV key
     // so existing installations keep working after profileId is removed from the contract.
     if jev_api_key.is_none() {
         if let Some(profile_id) = stored_raw.as_deref().and_then(legacy_relation_profile_id) {
-            let legacy_key =
-                sqlx::query_scalar::<_, String>("SELECT value FROM settings WHERE key = ?")
-                    .bind(profile_api_key_settings_key(&profile_id))
-                    .fetch_optional(pool)
-                    .await?
-                    .filter(|key| !key.trim().is_empty());
+            let legacy_key = stored_values
+                .get(&profile_api_key_settings_key(&profile_id))
+                .cloned()
+                .filter(|key| !key.trim().is_empty());
             if let Some(legacy_key) = legacy_key {
                 sqlx::query(
                     "INSERT INTO settings (key, value, updated_at) VALUES (?, ?, CURRENT_TIMESTAMP) \
@@ -218,6 +218,9 @@ pub async fn save_ai_settings(pool: &Pool<Sqlite>, mut settings: AISettings) -> 
     transaction.commit().await?;
     // Wake the in-process scheduler and workers after the durable settings update. This also
     // allows a queue that was waiting on a disabled profile to resume immediately.
+    // Publish invalidation only after commit. In-flight snapshot loads check this revision before
+    // caching their result; disabled slots listen to settings changes, not ordinary job wakeups.
+    ai_queue_signal().settings_updated();
     notify_ai_queue();
     if relation_scan_requested {
         crate::services::recommendations::tag_cooccurrence::request_tag_relation_reconciliation();

@@ -20,20 +20,40 @@ pub(super) const TITLE_LANGUAGE_NON_TARGET_CONFIDENCE_THRESHOLD: f64 = 0.40;
 
 /// In-process wakeups keep the durable SQLite queue as the source of truth while allowing an
 /// idle worker pool to sleep without repeatedly querying the database.
+#[derive(Default)]
 pub(super) struct AiQueueSignal {
     pub(super) work: Notify,
     pub(super) scheduler: Notify,
+    settings_changed: Notify,
+    settings_revision: std::sync::atomic::AtomicU64,
+}
+
+impl AiQueueSignal {
+    pub(super) fn settings_revision(&self) -> u64 {
+        self.settings_revision
+            .load(std::sync::atomic::Ordering::Acquire)
+    }
+
+    pub(super) fn settings_updated(&self) {
+        self.settings_revision
+            .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+        self.settings_changed.notify_waiters();
+    }
+
+    pub(super) async fn settings_changed_since(&self, revision: u64) {
+        let changed = self.settings_changed.notified();
+        tokio::pin!(changed);
+        changed.as_mut().enable();
+        if self.settings_revision() == revision {
+            changed.await;
+        }
+    }
 }
 
 pub(super) static AI_QUEUE_SIGNAL: OnceLock<Arc<AiQueueSignal>> = OnceLock::new();
 
 pub(super) fn ai_queue_signal() -> &'static Arc<AiQueueSignal> {
-    AI_QUEUE_SIGNAL.get_or_init(|| {
-        Arc::new(AiQueueSignal {
-            work: Notify::new(),
-            scheduler: Notify::new(),
-        })
-    })
+    AI_QUEUE_SIGNAL.get_or_init(|| Arc::new(AiQueueSignal::default()))
 }
 
 pub fn notify_ai_queue() {

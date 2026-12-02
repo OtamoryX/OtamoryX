@@ -31,7 +31,8 @@ const MIN_NAME_SIMILARITY: f64 = 0.35;
 const TAG_RELATION_SCAN_CHECKPOINT_KEY: &str = "tag_relation_scan_checkpoint";
 const TAG_RELATION_SCAN_FORMAT_VERSION: u8 = 1;
 const TAG_RELATION_CANDIDATE_PLANNER_VERSION: &str = "tag-relation-candidates-v2";
-const TAG_RELATION_SCAN_PAGE_SIZE: usize = 1;
+// Plan a bounded group of seeds together so candidates can fill the existing four-pair batches.
+const TAG_RELATION_SCAN_PAGE_SIZE: usize = 16;
 const TAG_RELATION_CANDIDATES_PER_SOURCE_PER_SEED: usize = 20;
 static TAG_COOCCURRENCE_SIGNAL: OnceLock<Arc<Notify>> = OnceLock::new();
 static TAG_COOCCURRENCE_REBUILD_PENDING: OnceLock<AtomicBool> = OnceLock::new();
@@ -339,7 +340,7 @@ pub async fn run_tag_relation_reconciliation_once(
     }
 
     let page = load_next_tag_relation_scan_page(pool, checkpoint.cursor.as_deref()).await?;
-    let Some(seed_id) = page.first() else {
+    let Some(last_seed_id) = page.last() else {
         checkpoint.completed_generation = checkpoint.working_generation;
         checkpoint.cursor = None;
         checkpoint.scan_fingerprint = Some(fingerprint);
@@ -350,7 +351,7 @@ pub async fn run_tag_relation_reconciliation_once(
     if !enqueue_semantic_candidates_for_seeds(pool, page.as_slice()).await? {
         return Ok(TagRelationReconciliationProgress::Blocked);
     }
-    checkpoint.cursor = Some(seed_id.clone());
+    checkpoint.cursor = Some(last_seed_id.clone());
     checkpoint.scan_fingerprint = Some(fingerprint);
     save_tag_relation_scan_checkpoint(pool, &checkpoint).await?;
     Ok(TagRelationReconciliationProgress::Advanced)
@@ -943,7 +944,16 @@ mod tests {
         attach_tag(&pool, "tag-ab", "metadata signal", "artist").await;
         attach_tag(&pool, "tag-b", "quiet meadow", "general").await;
         attach_tag(&pool, "tag-c", "silver lantern", "general").await;
-        configure_relation_scoring(&pool, 100).await;
+        for index in 0..TAG_RELATION_SCAN_PAGE_SIZE - 1 {
+            attach_tag(
+                &pool,
+                &format!("tag-b{index:02}"),
+                &format!("sample meadow {index}"),
+                "general",
+            )
+            .await;
+        }
+        configure_relation_scoring(&pool, 1000).await;
         record_relation_scan_request(&pool).await.unwrap();
 
         let settings = crate::services::load_ai_settings(&pool).await.unwrap();
@@ -955,7 +965,7 @@ mod tests {
             TagRelationReconciliationProgress::Advanced
         );
         let first_page = load_tag_relation_scan_checkpoint(&pool).await.unwrap();
-        assert_eq!(first_page.cursor.as_deref(), Some("tag-b"));
+        assert_eq!(first_page.cursor.as_deref(), Some("tag-b14"));
 
         attach_tag(&pool, "tag-a", "orchid field", "general").await;
         let mut changed_settings = crate::services::load_ai_settings(&pool).await.unwrap();
@@ -966,7 +976,7 @@ mod tests {
             .unwrap();
         record_relation_scan_request(&pool).await.unwrap();
         let after_restart_request = load_tag_relation_scan_checkpoint(&pool).await.unwrap();
-        assert_eq!(after_restart_request.cursor.as_deref(), Some("tag-b"));
+        assert_eq!(after_restart_request.cursor.as_deref(), Some("tag-b14"));
         assert_eq!(after_restart_request.working_generation, 1);
         assert_eq!(after_restart_request.requested_generation, 2);
         assert_eq!(
@@ -1003,7 +1013,7 @@ mod tests {
         );
         let second_generation = load_tag_relation_scan_checkpoint(&pool).await.unwrap();
         assert_eq!(second_generation.working_generation, 2);
-        assert_eq!(second_generation.cursor.as_deref(), Some("tag-a"));
+        assert_eq!(second_generation.cursor.as_deref(), Some("tag-b13"));
     }
 
     #[tokio::test]
@@ -1122,7 +1132,7 @@ mod tests {
                 .unwrap()
                 .cursor
                 .as_deref(),
-            Some("tag-a")
+            Some("tag-y")
         );
     }
 

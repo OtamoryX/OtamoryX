@@ -268,6 +268,392 @@ fn title_translation_extracts_one_schema_conforming_json_result() {
     assert!(chat_completions_endpoint("example.com").is_err());
 }
 
+struct TitleTranslationMock {
+    settings: AISettings,
+    requests: Arc<std::sync::Mutex<Vec<Value>>>,
+    server: tokio::task::JoinHandle<()>,
+}
+
+impl Drop for TitleTranslationMock {
+    fn drop(&mut self) {
+        self.server.abort();
+    }
+}
+
+async fn title_translation_mock(responses: Vec<(u16, Value)>) -> TitleTranslationMock {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let requests = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let captured = Arc::clone(&requests);
+    let responses = Arc::new(std::sync::Mutex::new(std::collections::VecDeque::from(
+        responses,
+    )));
+    let router = axum::Router::new().fallback(move |axum::Json(payload): axum::Json<Value>| {
+        let captured = Arc::clone(&captured);
+        let responses = Arc::clone(&responses);
+        async move {
+            captured.lock().unwrap().push(payload);
+            let (status, body) = responses
+                .lock()
+                .unwrap()
+                .pop_front()
+                .unwrap_or_else(|| (503, json!({"error": "unexpected synthetic request"})));
+            (
+                axum::http::StatusCode::from_u16(status).unwrap(),
+                axum::Json(body),
+            )
+        }
+    });
+    let server = tokio::spawn(async move {
+        axum::serve(listener, router).await.unwrap();
+    });
+    let mut settings = AISettings::default();
+    settings.profiles.clear();
+    settings.connection.provider = "ollama".into();
+    settings.connection.auth_mode = AIAuthMode::None;
+    settings.connection.base_url = format!("http://{address}");
+    settings.connection.model = "synthetic-title-test".into();
+    settings.connection.request_interval_seconds = 0;
+    settings.connection.stream_response = false;
+    settings.connection.ollama_thinking = true;
+    let mut profile = AIConnectionProfile::default_profile();
+    profile.connection = settings.connection.clone();
+    settings.active_profile_id = profile.id.clone();
+    settings.profiles = vec![profile];
+    TitleTranslationMock {
+        settings,
+        requests,
+        server,
+    }
+}
+
+fn title_translation_mock_output(content: &str) -> (u16, Value) {
+    (
+        200,
+        json!({
+            "message": {"role": "assistant", "content": content},
+            "done": true,
+            "done_reason": "stop",
+        }),
+    )
+}
+
+#[tokio::test]
+async fn title_translation_uuid_filenames_have_an_actionable_terminal_error_without_inference() {
+    let mock = title_translation_mock(vec![]).await;
+    for title in [
+        "12345678-1234-4234-8234-123456789abc",
+        " 12345678-1234-4234-8234-123456789abc.CBZ ",
+        "12345678123442348234123456789abc.pdf",
+        "{12345678-1234-4234-8234-123456789abc}.zip",
+    ] {
+        let error = translate_title_with_context(&mock.settings, title, "zh-CN", None)
+            .await
+            .unwrap_err();
+        assert_eq!(
+            error.retry_policy,
+            RetryPolicy::Permanent,
+            "{title}: {error:?}"
+        );
+        assert!(error.message.contains("UUID"));
+        assert!(error.message.contains("descriptive title"));
+    }
+    assert!(mock.requests.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn title_translation_normal_json_and_uuid_prefixed_wording_produce_chinese() {
+    let title = "12345678-1234-4234-8234-123456789abc- The Quiet Garden Vol. 2";
+    let translated = "12345678-1234-4234-8234-123456789abc- 宁静花园 Vol. 2";
+    let mock = title_translation_mock(vec![title_translation_mock_output(
+        &json!({"title": translated}).to_string(),
+    )])
+    .await;
+    let output = translate_title_with_context(&mock.settings, title, "zh-CN", None)
+        .await
+        .unwrap();
+    assert!(matches!(output, TitleTranslationOutput::Translated(value) if value == translated));
+    let requests = mock.requests.lock().unwrap();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0]["think"], true);
+    let system = requests[0]["messages"][0]["content"].as_str().unwrap();
+    assert!(system.contains("Do not return the whole sourceTitle unchanged"));
+    assert!(system.contains("Simplified Chinese Han characters"));
+    let input: Value =
+        serde_json::from_str(requests[0]["messages"][1]["content"].as_str().unwrap()).unwrap();
+    assert_eq!(input["sourceTitle"], title);
+    assert_eq!(input["targetLanguage"], "zh-CN");
+    assert!(input.get("sourceHash").is_none());
+}
+
+#[tokio::test]
+async fn title_translation_repeated_source_repair_carries_the_failed_answer_and_issue() {
+    let source = "The Quiet Garden";
+    let repeated = json!({"title": source}).to_string();
+    let mock = title_translation_mock(vec![
+        title_translation_mock_output(&repeated),
+        title_translation_mock_output(r#"{"title":"宁静花园"}"#),
+    ])
+    .await;
+    let output = translate_title_with_context(&mock.settings, source, "zh-CN", None)
+        .await
+        .unwrap();
+    assert!(matches!(output, TitleTranslationOutput::Translated(value) if value == "宁静花园"));
+    let requests = mock.requests.lock().unwrap();
+    assert_eq!(requests.len(), 2);
+    assert_eq!(requests[1]["think"], true);
+    let messages = requests[1]["messages"].as_array().unwrap();
+    assert_eq!(messages.len(), 4);
+    assert_eq!(
+        messages[2],
+        json!({"role": "assistant", "content": repeated})
+    );
+    assert!(messages[3]["content"]
+        .as_str()
+        .unwrap()
+        .contains("repeats the source title unchanged"));
+}
+
+#[tokio::test]
+async fn title_translation_invalid_json_repair_reaches_the_provider() {
+    let mock = title_translation_mock(vec![
+        title_translation_mock_output("not JSON"),
+        title_translation_mock_output(r#"{"title":"宁静花园"}"#),
+    ])
+    .await;
+    translate_title_with_context(&mock.settings, "The Quiet Garden", "zh-CN", None)
+        .await
+        .unwrap();
+    let requests = mock.requests.lock().unwrap();
+    assert_eq!(requests.len(), 2);
+    assert_eq!(requests[1]["think"], true);
+    let messages = requests[1]["messages"].as_array().unwrap();
+    assert_eq!(messages.len(), 3);
+    assert!(messages[2]["content"]
+        .as_str()
+        .unwrap()
+        .contains("did not match the required JSON structure"));
+}
+
+#[tokio::test]
+async fn title_translation_repeated_source_never_becomes_a_success() {
+    let repeated = title_translation_mock_output(r#"{"title":"The Quiet Garden"}"#);
+    let mock = title_translation_mock(vec![repeated.clone(), repeated.clone(), repeated]).await;
+    let error = translate_title_with_context(&mock.settings, "The Quiet Garden", "zh-CN", None)
+        .await
+        .unwrap_err();
+    assert_eq!(error.retry_policy, RetryPolicy::Limited);
+    assert!(error.message.contains("repeats the source title unchanged"));
+    let requests = mock.requests.lock().unwrap();
+    assert_eq!(requests.len(), 3);
+    assert_eq!(requests[0]["think"], true);
+    assert_eq!(requests[1]["think"], true);
+    assert_eq!(requests[2]["think"], false);
+}
+
+#[tokio::test]
+async fn title_translation_provider_failure_remains_retryable_not_opaque_or_success() {
+    let mock = title_translation_mock(vec![(503, json!({"error": "synthetic outage"}))]).await;
+    let error = translate_title_with_context(&mock.settings, "The Quiet Garden", "zh-CN", None)
+        .await
+        .unwrap_err();
+    assert_eq!(error.retry_policy, RetryPolicy::ProviderCooldown);
+    assert!(error.message.contains("HTTP 503"));
+    assert_eq!(mock.requests.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn title_translation_followup_repair_preserves_parameters_and_actual_validation_issue() {
+    let failed_answer = r#"{"title":"静かな花园"}"#;
+    let mut mock = title_translation_mock(vec![
+        title_translation_mock_output(failed_answer),
+        title_translation_mock_output(r#"{"title":"宁静花园"}"#),
+    ])
+    .await;
+    mock.settings.connection.ollama_repeat_penalty = 1.2;
+    mock.settings.connection.ollama_repeat_last_n = 128;
+    let execution = &mut mock.settings.features.title_translation.execution;
+    execution.temperature = 0.35;
+    execution.thinking_output_token_limit = Some(6_144);
+    execution.thinking_context_window_tokens = Some(24_576);
+    execution.structured_output_mode = "jsonSchema".into();
+    let context = AIRequestContext {
+        task_id: "followup-title-task".into(),
+        attempt_id: "followup-title-attempt".into(),
+        job_type: TITLE_TRANSLATION_JOB.into(),
+    };
+    let output = translate_title_with_context(&mock.settings, "静かな庭", "zh-CN", Some(&context))
+        .await
+        .unwrap();
+    assert!(matches!(output, TitleTranslationOutput::Translated(value) if value == "宁静花园"));
+    let requests = mock.requests.lock().unwrap();
+    assert_eq!(requests.len(), 2);
+    for request in requests.iter() {
+        assert_eq!(request["model"], "synthetic-title-test");
+        assert_eq!(request["think"], true);
+        assert_eq!(request["stream"], false);
+        assert_eq!(request["options"]["num_ctx"], 24_576);
+        assert_eq!(request["options"]["num_predict"], 6_144);
+        assert_eq!(request["options"]["repeat_penalty"], 1.2);
+        assert_eq!(request["options"]["repeat_last_n"], 128);
+        assert_eq!(request["format"]["required"], json!(["title"]));
+        assert_eq!(request["format"]["additionalProperties"], false);
+    }
+    assert_eq!(requests[0]["options"]["temperature"], 0.35);
+    // The existing direct-repair sampling setting remains unchanged.
+    assert_eq!(requests[1]["options"]["temperature"], 0.0);
+    assert_eq!(requests[1]["messages"][2]["content"], failed_answer);
+    let repair = requests[1]["messages"][3]["content"].as_str().unwrap();
+    assert!(repair.contains("incompatible writing system"));
+    assert!(!repair.contains("did not match the required JSON structure"));
+    assert!(!repair.contains("repeats the source title unchanged"));
+}
+
+#[tokio::test]
+async fn title_translation_followup_provider_errors_keep_their_existing_policies() {
+    for (status, expected) in [
+        (400, RetryPolicy::Permanent),
+        (401, RetryPolicy::Permanent),
+        (429, RetryPolicy::ProviderCooldown),
+        (500, RetryPolicy::ProviderCooldown),
+        (503, RetryPolicy::ProviderCooldown),
+    ] {
+        let mock =
+            title_translation_mock(vec![(status, json!({"error": "synthetic provider error"}))])
+                .await;
+        let error = translate_title_with_context(&mock.settings, "The Quiet Garden", "zh-CN", None)
+            .await
+            .unwrap_err();
+        assert_eq!(error.retry_policy, expected, "status={status}: {error:?}");
+        assert!(error.message.contains(&format!("HTTP {status}")));
+        assert_eq!(mock.requests.lock().unwrap().len(), 1);
+    }
+    let mock =
+        title_translation_mock(vec![(200, json!({"error": "synthetic provider outage"}))]).await;
+    let error = translate_title_with_context(&mock.settings, "The Quiet Garden", "zh-CN", None)
+        .await
+        .unwrap_err();
+    assert_eq!(error.retry_policy, RetryPolicy::ProviderCooldown);
+    assert!(error.message.contains("synthetic provider outage"));
+    assert_eq!(mock.requests.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn title_translation_exhausted_invalid_output_has_a_bounded_quality_failure() {
+    let invalid = title_translation_mock_output(r#"{"title":""}"#);
+    let mock = title_translation_mock(vec![invalid.clone(), invalid.clone(), invalid]).await;
+    let error = translate_title_with_context(&mock.settings, "The Quiet Garden", "zh-CN", None)
+        .await
+        .unwrap_err();
+    assert_eq!(error.retry_policy, RetryPolicy::Limited);
+    assert!(error.message.contains("invalid structured JSON"));
+    assert_eq!(mock.requests.lock().unwrap().len(), 3);
+}
+
+#[tokio::test]
+async fn title_translation_preview_uses_the_same_business_repair_and_uuid_guard() {
+    let repeated = r#"{"title":"The Quiet Garden"}"#;
+    let mock = title_translation_mock(vec![
+        title_translation_mock_output(repeated),
+        title_translation_mock_output(r#"{"title":"宁静花园"}"#),
+    ])
+    .await;
+    let preview = preview_title_translation(&mock.settings, "The Quiet Garden", "zh-CN")
+        .await
+        .unwrap();
+    assert_eq!(preview.parsed_title.as_deref(), Some("宁静花园"));
+    assert!(preview.validation_error.is_none());
+    assert_eq!(preview.request["think"], true);
+    let requests = mock.requests.lock().unwrap();
+    assert_eq!(requests.len(), 2);
+    assert_eq!(requests[1]["messages"][2]["content"], repeated);
+    assert!(requests[1]["messages"][3]["content"]
+        .as_str()
+        .unwrap()
+        .contains("repeats the source title unchanged"));
+    drop(requests);
+    let error = preview_title_translation(
+        &mock.settings,
+        "12345678-1234-4234-8234-123456789abc.cbz",
+        "zh-CN",
+    )
+    .await
+    .unwrap_err();
+    assert!(error.to_string().contains("descriptive title"));
+    assert_eq!(mock.requests.lock().unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn title_translation_processor_preserves_hash_checks_and_saves_the_chinese_result() {
+    let mock = title_translation_mock(vec![title_translation_mock_output(
+        r#"{"title":"宁静花园"}"#,
+    )])
+    .await;
+    let pool = SqlitePoolOptions::new()
+        .max_connections(1)
+        .connect("sqlite::memory:")
+        .await
+        .unwrap();
+    for statement in [
+        "CREATE TABLE archives (id TEXT PRIMARY KEY, title TEXT NOT NULL, subtitle TEXT, subtitle_language TEXT, subtitle_source_hash TEXT, updated_at DATETIME)",
+        "CREATE TABLE archive_title_translations (id TEXT PRIMARY KEY, archive_id TEXT NOT NULL, source_title TEXT NOT NULL, source_hash TEXT NOT NULL, target_language TEXT NOT NULL, translated_title TEXT, status TEXT NOT NULL, provider TEXT, model TEXT, last_error TEXT, created_at DATETIME, updated_at DATETIME, completed_at DATETIME, UNIQUE(archive_id, target_language, source_hash))",
+    ] {
+        sqlx::query(statement).execute(&pool).await.unwrap();
+    }
+    let title = "The Quiet Garden";
+    let source_hash = title_hash(title);
+    sqlx::query("INSERT INTO archives (id, title) VALUES ('synthetic-archive', ?)")
+        .bind(title)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO archive_title_translations (id, archive_id, source_title, source_hash, target_language, status) VALUES ('synthetic-translation', 'synthetic-archive', ?, ?, 'zh-CN', 'pending')")
+        .bind(title)
+        .bind(&source_hash)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let mut job = ClaimedJob {
+        id: "synthetic-job".into(),
+        attempt_id: "synthetic-attempt".into(),
+        archive_id: Some("synthetic-archive".into()),
+        source_hash: Some(title_hash("An Older Title")),
+        job_type: TITLE_TRANSLATION_JOB.into(),
+        payload: Some(r#"{"targetLanguage":"zh-CN"}"#.into()),
+        profile_id: None,
+        quality_retry: false,
+    };
+    let context = AIRequestContext::from_job(&job);
+    let stale_error = process_title_translation_job(&pool, &mock.settings, &job, &context)
+        .await
+        .unwrap_err();
+    assert_eq!(stale_error.retry_policy, RetryPolicy::Permanent);
+    assert!(stale_error
+        .message
+        .contains("title changed before translation"));
+    assert!(mock.requests.lock().unwrap().is_empty());
+    job.source_hash = Some(source_hash.clone());
+    process_title_translation_job(&pool, &mock.settings, &job, &context)
+        .await
+        .unwrap();
+    let stored: (String, String, String, String) = sqlx::query_as(
+        "SELECT a.subtitle, a.subtitle_language, a.subtitle_source_hash, t.status FROM archives a JOIN archive_title_translations t ON t.archive_id = a.id WHERE a.id = 'synthetic-archive'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        stored,
+        (
+            "宁静花园".into(),
+            "zh-CN".into(),
+            source_hash,
+            "completed".into()
+        )
+    );
+    assert_eq!(mock.requests.lock().unwrap().len(), 1);
+}
+
 #[test]
 fn vision_chat_request_embeds_images_and_uses_the_resolved_temperature() {
     let mut settings = AISettings::default();
@@ -639,9 +1025,10 @@ fn title_quality_failure_repairs_with_thinking_before_direct_recovery() {
     assert_eq!(effective_output_token_limit(&direct.settings), 2_048);
 
     let terminal = title_attempt_failure(
-        TitleTranslationAttempt::RecoverableQuality(
-            "AI translation failed validation: unchanged source".to_string(),
-        ),
+        TitleTranslationAttempt::RecoverableQuality {
+            message: "AI translation failed validation: unchanged source".to_string(),
+            content: r#"{"title":"東京の春"}"#.to_string(),
+        },
         None,
     );
     assert_eq!(terminal.retry_policy, RetryPolicy::Limited);

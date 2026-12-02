@@ -196,6 +196,7 @@ const tagGraphStatus = (
   queuedTaskCount: 2,
   processingTaskCount: 1,
   retryWaitingTaskCount: 0,
+  failedTaskCount: 0,
   paused: false,
   nextRetryAt: null,
   lastError: null,
@@ -411,6 +412,16 @@ describe("AISettingsSection task settings", () => {
     expect(wrapper.text()).toContain("需处理");
     expect(wrapper.text()).toContain("下次重试：");
     expect(wrapper.text()).toContain("原因：sample provider error");
+  });
+
+  it("keeps available relations enabled while showing failed task history separately", () => {
+    const wrapper = mountSection("tasks", aiStatus(), tagGraphStatus({
+      state: "ready", failedTaskCount: 3, lastError: null,
+    }));
+    const status = wrapper.get('[data-testid="tag-graph-status"]');
+    expect(status.text()).toContain("已启用");
+    expect(status.text()).toContain("失败记录 3");
+    expect(status.text()).not.toContain("需处理");
   });
 
   it("shows status request failures without hiding the switch", () => {

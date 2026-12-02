@@ -157,6 +157,7 @@ export default {
         queuedTasks: "待处理任务 {count}",
         processingTasks: "评分中任务 {count}",
         retryWaitingTasks: "等待重试任务 {count}",
+        failedTasks: "失败记录 {count}",
       },
       pausedCache: "评分已暂停，已有缓存继续参与推荐。",
       retryAt: "下次重试：{time}",

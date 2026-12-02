@@ -879,6 +879,7 @@ export interface WeightedTagGraphStatus {
   queuedTaskCount: number;
   processingTaskCount: number;
   retryWaitingTaskCount: number;
+  failedTaskCount: number;
   paused: boolean;
   nextRetryAt: string | null;
   lastError: string | null;

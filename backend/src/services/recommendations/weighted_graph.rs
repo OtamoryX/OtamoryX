@@ -30,6 +30,7 @@ pub struct WeightedTagGraphStatus {
     pub queued_task_count: usize,
     pub processing_task_count: usize,
     pub retry_waiting_task_count: usize,
+    pub failed_task_count: usize,
     pub paused: bool,
     pub next_retry_at: Option<String>,
     pub last_error: Option<String>,
@@ -811,9 +812,9 @@ pub async fn load_weighted_tag_graph_status(pool: &Pool<Sqlite>) -> Result<Weigh
             COUNT(CASE WHEN status = 'pending' AND (attempts > 0 OR last_error IS NOT NULL) THEN 1 END) AS retry_waiting_count,
             MIN(CASE WHEN status = 'pending' AND (attempts > 0 OR last_error IS NOT NULL) THEN next_run_at END) AS next_retry_at,
             (SELECT last_error FROM ai_processing_queue
-             WHERE job_type = ?1 AND status IN ('pending', 'failed') AND last_error IS NOT NULL
+             WHERE job_type = ?1 AND status = 'pending' AND last_error IS NOT NULL
              ORDER BY created_at DESC LIMIT 1) AS last_error,
-            EXISTS (SELECT 1 FROM ai_processing_queue WHERE job_type = ?1 AND status = 'failed') AS has_failed_job
+            (SELECT COUNT(*) FROM ai_processing_queue WHERE job_type = ?1 AND status = 'failed') AS failed_count
          FROM ai_processing_queue WHERE job_type = ?1 AND status IN ('pending', 'processing')",
     )
     .bind(JEV_QUEUE_JOB_TYPE)
@@ -835,13 +836,14 @@ pub async fn load_weighted_tag_graph_status(pool: &Pool<Sqlite>) -> Result<Weigh
     let queued_task_count = counts.get::<i64, _>("queued_count") as usize;
     let processing_task_count = counts.get::<i64, _>("processing_count") as usize;
     let retry_waiting_task_count = counts.get::<i64, _>("retry_waiting_count") as usize;
+    let failed_task_count = counts.get::<i64, _>("failed_count") as usize;
     let next_retry_at = counts.get("next_retry_at");
     let last_error = counts.get("last_error");
     let state = weighted_tag_graph_state(
         enabled,
         configured,
         paused,
-        counts.get::<i64, _>("has_failed_job") != 0,
+        failed_task_count > 0 && active_relation_count == 0,
         retry_waiting_task_count > 0,
         queued_task_count > 0 || processing_task_count > 0,
         active_relation_count > 0,
@@ -854,6 +856,7 @@ pub async fn load_weighted_tag_graph_status(pool: &Pool<Sqlite>) -> Result<Weigh
         queued_task_count,
         processing_task_count,
         retry_waiting_task_count,
+        failed_task_count,
         paused,
         next_retry_at,
         last_error,
@@ -875,12 +878,12 @@ fn weighted_tag_graph_state(
         "unconfigured"
     } else if paused {
         "paused"
-    } else if needs_attention {
-        "needs_attention"
-    } else if retry_waiting {
-        "retry_waiting"
     } else if updating {
         "updating"
+    } else if retry_waiting {
+        "retry_waiting"
+    } else if needs_attention {
+        "needs_attention"
     } else if ready {
         "ready"
     } else {
@@ -2177,7 +2180,8 @@ mod tests {
         assert_eq!(paused.processing_task_count, 1);
         assert_eq!(paused.retry_waiting_task_count, 1);
         assert!(paused.next_retry_at.is_some());
-        assert_eq!(paused.last_error.as_deref(), Some("HTTP 401 unauthorized"));
+        assert_eq!(paused.last_error.as_deref(), Some("timeout"));
+        assert_eq!(paused.failed_task_count, 1);
 
         sqlx::query("UPDATE ai_queue_controls SET manually_paused = 0 WHERE job_type = ?")
             .bind(JEV_QUEUE_JOB_TYPE)
@@ -2186,7 +2190,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             load_weighted_tag_graph_status(&pool).await.unwrap().state,
-            "needs_attention"
+            "updating"
         );
 
         sqlx::query(
@@ -2211,9 +2215,20 @@ mod tests {
         assert_eq!(terminal_failure.retry_waiting_task_count, 0);
         assert_eq!(terminal_failure.queued_task_count, 0);
         assert_eq!(terminal_failure.processing_task_count, 0);
+        assert_eq!(terminal_failure.failed_task_count, 1);
+        assert!(terminal_failure.last_error.is_none());
+        // A working cache must not become globally broken because of a historical task failure.
         assert_eq!(
-            terminal_failure.last_error.as_deref(),
-            Some("invalid response shape")
+            weighted_tag_graph_state(true, true, false, false, false, false, true),
+            "ready"
+        );
+        assert_eq!(
+            weighted_tag_graph_state(true, true, false, true, false, true, true),
+            "updating"
+        );
+        assert_eq!(
+            weighted_tag_graph_state(true, true, false, true, true, false, true),
+            "retry_waiting"
         );
 
         let mut settings = crate::services::ai_service::load_ai_settings(&pool)

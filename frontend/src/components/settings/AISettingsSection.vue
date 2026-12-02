@@ -163,7 +163,7 @@
             </span>
             <span
               v-if="profile.id === aiSettings.activeProfileId"
-              class="shrink-0 text-xs text-[var(--accent)]"
+              class="shrink-0 text-xs text-[var(--accent-ink)]"
               >首选</span
             >
           </span>
@@ -863,6 +863,11 @@
                       count: weightedTagGraphStatus.retryWaitingTaskCount,
                     })
                   }}
+                </span>
+                <span v-if="weightedTagGraphStatus.failedTaskCount > 0">
+                  {{ t("aiSettings.weightedTagGraph.counts.failedTasks", {
+                    count: weightedTagGraphStatus.failedTaskCount,
+                  }) }}
                 </span>
               </div>
             </div>
@@ -1876,7 +1881,7 @@
         <div
           class="rounded-lg border border-[var(--border)] bg-[var(--bg-tertiary)] p-3 text-center"
         >
-          <div class="text-xl font-semibold text-[var(--accent)]">
+          <div class="text-xl font-semibold text-[var(--accent-ink)]">
             {{ aiStatus.queueSize }}
           </div>
           <div class="text-xs text-[var(--text-secondary)]">待处理</div>
@@ -1892,7 +1897,7 @@
         <div
           class="rounded-lg border border-[var(--border)] bg-[var(--bg-tertiary)] p-3 text-center"
         >
-          <div class="text-xl font-semibold text-[var(--accent)]">
+          <div class="text-xl font-semibold text-[var(--accent-ink)]">
             {{ aiStatus.completedToday }}
           </div>
           <div class="text-xs text-[var(--text-secondary)]">今日完成</div>
@@ -1908,7 +1913,7 @@
         <div
           class="rounded-lg border border-[var(--border)] bg-[var(--bg-tertiary)] p-3 text-center"
         >
-          <div class="text-xl font-semibold text-[var(--accent)]">
+          <div class="text-xl font-semibold text-[var(--accent-ink)]">
             {{ aiStatus.languageDetectionPending }}
           </div>
           <div class="text-xs text-[var(--text-secondary)]">待语言确认</div>

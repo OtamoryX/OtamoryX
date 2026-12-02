@@ -135,14 +135,26 @@ pub async fn enqueue_tag_relation_jev_candidates(
 
     let active_pairs = active_tag_relation_pair_count(&mut transaction, &scorer_version).await?;
     let capacity = config.max_pairs_per_trigger.saturating_sub(active_pairs);
-    let admission_limit = capacity.min(config.max_pairs_per_trigger);
+    // Refill a saturated queue in whole batches. Admitting one pair whenever one slot opens
+    // permanently fragments a batchSize=4 queue into singleton provider requests. A configured
+    // capacity smaller than batchSize still makes progress, as does the final short batch.
+    let batch_size = config
+        .batch_size
+        .clamp(1, 4)
+        .min(config.max_pairs_per_trigger.max(1));
+    let admission_limit = if capacity < batch_size && active_pairs > 0 {
+        0
+    } else if unresolved.len() > capacity {
+        capacity / batch_size * batch_size
+    } else {
+        capacity
+    };
     let selected = unresolved
         .iter()
         .take(admission_limit)
         .cloned()
         .collect::<Vec<_>>();
 
-    let batch_size = config.batch_size.clamp(1, 4);
     let mut admitted_pairs = 0;
     let mut admitted_jobs = 0;
     let mut queue_changed = false;
@@ -894,14 +906,74 @@ fn parse_score_answers(
                 "JEV answer {pair_id} Score probabilities do not sum to one"
             ));
         }
-        if (score - expected_score).abs() > SCORE_TOLERANCE {
+        if (score - expected_score).abs() > SCORE_TOLERANCE
+            && !score_matches_rounded_probabilities(score, probabilities)
+        {
             return Err(anyhow!(
-                "JEV answer {pair_id} Score does not match its probability-weighted position"
+                "JEV answer {pair_id} Score does not match its probability-weighted position: score={score}, expected={expected_score}, probability_sum={total}"
             ));
         }
         parsed.insert(pair_id.clone(), ScoreAnswer { score, confidence });
     }
     Ok(parsed)
+}
+
+// Some API examples use two-decimal probabilities, without guaranteeing a rounding policy.
+// For answers on that numeric grid, allow a discrepancy only when an underlying unit-mass
+// distribution rounding to those values could produce the reported score. Genuine contradictions
+// still fail; keep the provider score rather than inventing one. Live regression must verify this
+// representation assumption against the selected provider.
+fn score_matches_rounded_probabilities(
+    score: f64,
+    probabilities: &serde_json::Map<String, Value>,
+) -> bool {
+    const HALF_STEP: f64 = 0.005;
+    const EPSILON: f64 = 1e-9;
+    let rounded_to_hundredths =
+        |value: f64| (value * 100.0 - (value * 100.0).round()).abs() < EPSILON;
+    if !rounded_to_hundredths(score) {
+        return false;
+    }
+    let mut lower = Vec::with_capacity(SCORE_CRITERIA.len());
+    let mut upper = Vec::with_capacity(SCORE_CRITERIA.len());
+    for level in 0..SCORE_CRITERIA.len() {
+        let Some(value) = probabilities
+            .get(&level.to_string())
+            .and_then(Value::as_f64)
+        else {
+            return false;
+        };
+        if !rounded_to_hundredths(value) {
+            return false;
+        }
+        lower.push((value - HALF_STEP).max(0.0));
+        upper.push((value + HALF_STEP).min(1.0));
+    }
+    let remaining = 1.0 - lower.iter().sum::<f64>();
+    if remaining < -EPSILON || upper.iter().sum::<f64>() < 1.0 - EPSILON {
+        return false;
+    }
+    let base: f64 = lower
+        .iter()
+        .enumerate()
+        .map(|(level, p)| level as f64 * p)
+        .sum();
+    let extreme = |reverse: bool| {
+        let mut result = base;
+        let mut mass = remaining.max(0.0);
+        for index in 0..SCORE_CRITERIA.len() {
+            let level = if reverse {
+                SCORE_CRITERIA.len() - 1 - index
+            } else {
+                index
+            };
+            let added = mass.min(upper[level] - lower[level]);
+            result += level as f64 * added;
+            mass -= added;
+        }
+        result
+    };
+    score + HALF_STEP + EPSILON >= extreme(false) && score - HALF_STEP - EPSILON <= extreme(true)
 }
 
 fn score_question(pair_id: &str) -> Value {
@@ -2147,6 +2219,123 @@ mod tests {
             })
             .sum::<usize>();
         assert_eq!(overlap_occurrences, 1);
+    }
+
+    #[test]
+    fn rounded_score_validation_accepts_feasible_rounding_but_not_bad_arithmetic() {
+        let id = "sample-pair".to_string();
+        let mut response = score_answer(&id, 2.0, 0.3);
+        response["answers"][&id]["probabilities"] =
+            json!({"0": 0.2, "1": 0.2, "2": 0.2, "3": 0.2, "4": 0.2});
+        // [0.2049, 0.2049, 0.2, 0.1951, 0.1951] rounds to the above distribution,
+        // while its mean 1.9706 rounds to 1.97. A fixed 0.025 check rejects it wrongly.
+        response["answers"][&id]["score"] = json!(1.97);
+        let parsed = parse_score_answers(&response, &[id.clone()]).unwrap();
+        assert_eq!(parsed[&id].score, 1.97);
+        response["answers"][&id]["score"] = json!(1.96);
+        let error = parse_score_answers(&response, &[id.clone()]).unwrap_err();
+        assert!(error.to_string().contains("score=1.96, expected=2"));
+        response["answers"][&id]["score"] = json!(1.97001);
+        assert!(parse_score_answers(&response, &[id.clone()]).is_err());
+        response["answers"][&id]["score"] = json!(1.97);
+        response["answers"][&id]["probabilities"]["0"] = json!(0.3);
+        assert!(parse_score_answers(&response, &[id]).is_err());
+    }
+
+    #[tokio::test]
+    async fn saturated_queue_waits_for_a_whole_batch_before_refilling() {
+        let pool = test_pool().await;
+        let candidates = (0..12)
+            .map(|index| {
+                pair_with_names(
+                    &format!("left-{index:02}"),
+                    &format!("garden label {index}"),
+                    &format!("right-{index:02}"),
+                    &format!("meadow label {index}"),
+                )
+            })
+            .collect::<Vec<_>>();
+        for candidate in &candidates {
+            insert_pair_tags(&pool, candidate).await;
+        }
+        let mut settings = AISettings::default();
+        settings.features.recommendations.tag_relation.api_key = Some("test-key".to_string());
+        settings
+            .features
+            .recommendations
+            .tag_relation
+            .max_pairs_per_trigger = 8;
+        let initial = enqueue_tag_relation_jev_candidates(&pool, &settings, &candidates)
+            .await
+            .unwrap();
+        assert_eq!((initial.admitted_pairs, initial.admitted_jobs), (8, 2));
+        assert!(!initial.settled_page);
+        let job_id: String =
+            sqlx::query_scalar("SELECT queue_job_id FROM tag_relation_pair_reservations LIMIT 1")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        sqlx::query("DELETE FROM tag_relation_pair_reservations WHERE rowid IN (SELECT rowid FROM tag_relation_pair_reservations WHERE queue_job_id = ? LIMIT 1)")
+            .bind(&job_id).execute(&pool).await.unwrap();
+        let waiting = enqueue_tag_relation_jev_candidates(&pool, &settings, &candidates[8..])
+            .await
+            .unwrap();
+        assert_eq!((waiting.admitted_pairs, waiting.admitted_jobs), (0, 0));
+        assert!(!waiting.settled_page);
+        sqlx::query("DELETE FROM tag_relation_pair_reservations WHERE queue_job_id = ?")
+            .bind(&job_id)
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("UPDATE ai_processing_queue SET status = 'completed' WHERE id = ?")
+            .bind(&job_id)
+            .execute(&pool)
+            .await
+            .unwrap();
+        let resumed = enqueue_tag_relation_jev_candidates(&pool, &settings, &candidates[8..])
+            .await
+            .unwrap();
+        assert_eq!((resumed.admitted_pairs, resumed.admitted_jobs), (4, 1));
+        assert!(resumed.settled_page);
+        let sizes: Vec<i64> = sqlx::query_scalar(
+            "SELECT json_array_length(payload, '$.pairs') FROM ai_processing_queue",
+        )
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        assert_eq!(sizes, vec![4, 4, 4]);
+    }
+
+    #[tokio::test]
+    async fn batching_preserves_short_tails_and_capacity_smaller_than_batch_size() {
+        for (capacity, count) in [(100, 3), (2, 2), (1, 1)] {
+            let pool = test_pool().await;
+            let candidates = (0..count)
+                .map(|index| {
+                    pair_with_names(
+                        &format!("left-{index}"),
+                        &format!("safe alpha {index}"),
+                        &format!("right-{index}"),
+                        &format!("safe beta {index}"),
+                    )
+                })
+                .collect::<Vec<_>>();
+            for candidate in &candidates {
+                insert_pair_tags(&pool, candidate).await;
+            }
+            let mut settings = AISettings::default();
+            settings.features.recommendations.tag_relation.api_key = Some("test-key".to_string());
+            settings
+                .features
+                .recommendations
+                .tag_relation
+                .max_pairs_per_trigger = capacity;
+            let result = enqueue_tag_relation_jev_candidates(&pool, &settings, &candidates)
+                .await
+                .unwrap();
+            assert_eq!((result.admitted_pairs, result.admitted_jobs), (count, 1));
+            assert!(result.settled_page);
+        }
     }
 
     #[test]

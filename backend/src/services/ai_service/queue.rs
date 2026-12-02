@@ -142,6 +142,47 @@ pub(crate) async fn enqueue_pipeline_job_in_transaction(
     Ok((inserted.rows_affected() > 0, changed))
 }
 
+// One cache is owned by one worker pool and owns its database handle. No global pool-identity
+// registry is needed, so creating a pool during a settings save cannot miss invalidation.
+struct AiWorkerSettingsCache {
+    pool: Pool<Sqlite>,
+    snapshot: tokio::sync::Mutex<Option<(u64, Arc<AISettings>)>>,
+    #[cfg(test)]
+    loads: std::sync::atomic::AtomicUsize,
+}
+
+impl AiWorkerSettingsCache {
+    fn new(pool: Pool<Sqlite>) -> Self {
+        Self {
+            pool,
+            snapshot: tokio::sync::Mutex::new(None),
+            #[cfg(test)]
+            loads: std::sync::atomic::AtomicUsize::new(0),
+        }
+    }
+
+    async fn get(&self, signal: &AiQueueSignal) -> Result<(u64, Arc<AISettings>)> {
+        let mut snapshot = self.snapshot.lock().await;
+        loop {
+            let revision = signal.settings_revision();
+            if let Some((cached_revision, settings)) = snapshot.as_ref() {
+                if *cached_revision == revision {
+                    return Ok((revision, Arc::clone(settings)));
+                }
+            }
+            #[cfg(test)]
+            self.loads
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let settings = Arc::new(load_ai_settings(&self.pool).await?);
+            if signal.settings_revision() != revision {
+                continue;
+            }
+            *snapshot = Some((revision, Arc::clone(&settings)));
+            return Ok((revision, settings));
+        }
+    }
+}
+
 /// Starts the durable project-wide worker pool. The historical table is retained as
 /// `ai_processing_queue` for migration compatibility, but it now schedules LLM, OCR, plugin,
 /// and orchestration work through one lease/retry state machine.
@@ -172,16 +213,19 @@ pub fn spawn_job_worker(pool: Pool<Sqlite>) {
         run_ai_retry_scheduler(scheduler_pool, scheduler_signal).await;
     });
 
+    let settings_cache = Arc::new(AiWorkerSettingsCache::new(pool.clone()));
     for executor_lane in crate::models::AI_EXECUTOR_LANES {
         for slot in 0..MAX_AI_WORKERS_PER_LANE {
             let supervisor_pool = pool.clone();
+            let supervisor_cache = Arc::clone(&settings_cache);
             let worker_signal = signal.clone();
             tokio::spawn(async move {
                 loop {
                     let worker_pool = supervisor_pool.clone();
+                    let cache = Arc::clone(&supervisor_cache);
                     let signal = worker_signal.clone();
                     match tokio::spawn(async move {
-                        run_ai_worker(worker_pool, executor_lane, slot, signal).await
+                        run_ai_worker(worker_pool, executor_lane, slot, signal, cache).await
                     })
                     .await
                     {
@@ -205,6 +249,7 @@ async fn run_ai_worker(
     executor_lane: &'static str,
     slot: usize,
     signal: Arc<AiQueueSignal>,
+    settings_cache: Arc<AiWorkerSettingsCache>,
 ) {
     // Drain work that was persisted before this process started, then block until a producer or
     // the retry scheduler signals new work. The first pass is intentionally unconditional so a
@@ -215,8 +260,8 @@ async fn run_ai_worker(
         // Register before querying SQLite so an enqueue racing with an empty claim cannot be lost.
         notified.as_mut().enable();
 
-        let settings = match load_ai_settings(&pool).await {
-            Ok(settings) => settings,
+        let (settings_revision, settings) = match settings_cache.get(&signal).await {
+            Ok(snapshot) => snapshot,
             Err(error) => {
                 warn!("AI worker settings load failed: {error:#}");
                 tokio::select! {
@@ -233,9 +278,9 @@ async fn run_ai_worker(
             .expect("worker was started for a known executor lane")
             .clamp(1, MAX_AI_WORKERS_PER_LANE);
         if slot >= worker_limit {
-            // Configuration changes are picked up on the next queue wakeup without making idle
-            // disabled slots issue their own database polling queries.
-            notified.await;
+            // Job arrivals must not wake disabled slots or make them query settings. A settings
+            // save advances the revision and wakes them immediately, including a racing save.
+            signal.settings_changed_since(settings_revision).await;
             continue;
         }
 
@@ -1873,6 +1918,159 @@ async fn mark_title_language_detection_batch_failed(
 mod tests {
     use super::*;
     use sqlx::sqlite::SqliteConnectOptions;
+
+    async fn worker_settings_test_pool(max_pairs: usize) -> Pool<Sqlite> {
+        let pool = sqlx::sqlite::SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        crate::database::run_sqlite_migrations(&pool).await.unwrap();
+        sqlx::query("INSERT INTO settings(key,value) VALUES('ai_settings',?)")
+            .bind(json!({"features":{"recommendations":{"tagRelation":{"maxPairsPerTrigger":max_pairs}}}}).to_string())
+            .execute(&pool).await.unwrap();
+        pool
+    }
+
+    #[tokio::test]
+    async fn worker_settings_snapshot_is_shared_by_slots_but_not_databases() {
+        let cache = Arc::new(AiWorkerSettingsCache::new(
+            worker_settings_test_pool(17).await,
+        ));
+        let signal = Arc::new(AiQueueSignal::default());
+        let mut workers = tokio::task::JoinSet::new();
+        for _ in 0..64 {
+            let cache = Arc::clone(&cache);
+            let signal = Arc::clone(&signal);
+            workers.spawn(async move { cache.get(&signal).await.unwrap().1 });
+        }
+        let first = workers.join_next().await.unwrap().unwrap();
+        while let Some(settings) = workers.join_next().await {
+            assert!(Arc::ptr_eq(&first, &settings.unwrap()));
+        }
+        assert_eq!(
+            first
+                .features
+                .recommendations
+                .tag_relation
+                .max_pairs_per_trigger,
+            17
+        );
+        assert_eq!(cache.loads.load(std::sync::atomic::Ordering::Relaxed), 1);
+        let other = AiWorkerSettingsCache::new(worker_settings_test_pool(23).await);
+        assert_eq!(
+            other
+                .get(&signal)
+                .await
+                .unwrap()
+                .1
+                .features
+                .recommendations
+                .tag_relation
+                .max_pairs_per_trigger,
+            23
+        );
+        assert_eq!(
+            cache
+                .get(&signal)
+                .await
+                .unwrap()
+                .1
+                .features
+                .recommendations
+                .tag_relation
+                .max_pairs_per_trigger,
+            17
+        );
+    }
+
+    #[tokio::test]
+    async fn worker_settings_save_invalidates_an_inflight_first_load() {
+        let pool = worker_settings_test_pool(17).await;
+        let mut held = pool.acquire().await.unwrap();
+        let cache = Arc::new(AiWorkerSettingsCache::new(pool));
+        let signal = Arc::new(AiQueueSignal::default());
+        let reader_cache = Arc::clone(&cache);
+        let reader_signal = Arc::clone(&signal);
+        let reader = tokio::spawn(async move { reader_cache.get(&reader_signal).await.unwrap() });
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while cache.loads.load(std::sync::atomic::Ordering::Relaxed) == 0 {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+        sqlx::query("UPDATE settings SET value = ? WHERE key = 'ai_settings'")
+            .bind(
+                json!({"features":{"recommendations":{"tagRelation":{"maxPairsPerTrigger":32}}}})
+                    .to_string(),
+            )
+            .execute(&mut *held)
+            .await
+            .unwrap();
+        signal.settings_updated();
+        drop(held);
+        let (revision, settings) = tokio::time::timeout(Duration::from_secs(2), reader)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(revision, 1);
+        assert_eq!(
+            settings
+                .features
+                .recommendations
+                .tag_relation
+                .max_pairs_per_trigger,
+            32
+        );
+        assert_eq!(cache.loads.load(std::sync::atomic::Ordering::Relaxed), 2);
+    }
+
+    #[tokio::test]
+    async fn saving_settings_refreshes_an_existing_worker_snapshot() {
+        let pool = worker_settings_test_pool(17).await;
+        let cache = AiWorkerSettingsCache::new(pool.clone());
+        let signal = ai_queue_signal();
+        let (before, settings) = cache.get(signal).await.unwrap();
+        let mut changed = (*settings).clone();
+        changed
+            .features
+            .recommendations
+            .tag_relation
+            .max_pairs_per_trigger = 29;
+        save_ai_settings(&pool, changed).await.unwrap();
+        let (after, settings) = cache.get(signal).await.unwrap();
+        assert!(after > before);
+        assert_eq!(
+            settings
+                .features
+                .recommendations
+                .tag_relation
+                .max_pairs_per_trigger,
+            29
+        );
+    }
+
+    #[tokio::test]
+    async fn disabled_worker_settings_wait_ignores_work_and_cannot_miss_a_save() {
+        let signal = AiQueueSignal::default();
+        let changed = signal.settings_changed_since(0);
+        tokio::pin!(changed);
+        signal.work.notify_waiters();
+        assert!(
+            tokio::time::timeout(Duration::from_millis(10), &mut changed)
+                .await
+                .is_err()
+        );
+        signal.settings_updated();
+        tokio::time::timeout(Duration::from_secs(1), &mut changed)
+            .await
+            .unwrap();
+        // A save before the waiter is polled must also return without waiting for another save.
+        tokio::time::timeout(Duration::from_secs(1), signal.settings_changed_since(0))
+            .await
+            .unwrap();
+    }
 
     #[test]
     fn jev_provider_identity_is_independent_from_active_profile() {

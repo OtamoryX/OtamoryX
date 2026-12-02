@@ -29,7 +29,7 @@ pub struct TitleTranslationPreview {
 pub(super) enum TitleTranslationAttempt {
     Output(TitleTranslationOutput),
     RecoverableCompletion(CompletionAnomalyKind),
-    RecoverableQuality(String),
+    RecoverableQuality { message: String, content: String },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -116,17 +116,28 @@ pub(super) async fn translate_title_with_context(
     target: &str,
     request_context: Option<&AIRequestContext>,
 ) -> std::result::Result<TitleTranslationOutput, TitleTranslationJobError> {
+    let target = target.trim();
+    if let Some(issue) = title_translation_source_issue(title) {
+        return Err(TitleTranslationJobError::permanent(issue));
+    }
     let baseline = settings_for_task_execution(settings, AIWorkflowTask::TitleLocalization);
     let mut attempt_settings = baseline.clone();
     let mut retry_state = CompletionRetryState::default();
     let mut direct_recovery = false;
     let mut primary_failure_message = None;
+    let mut payload = title_translation_request_payload_for_attempt(
+        &attempt_settings,
+        title,
+        target,
+        &target_language_name(target.trim()),
+        direct_recovery,
+    );
     loop {
         let attempt = translate_title_attempt(
             &attempt_settings,
             title,
             target,
-            direct_recovery,
+            payload.clone(),
             request_context,
         )
         .await?;
@@ -137,19 +148,11 @@ pub(super) async fn translate_title_with_context(
                     .get_or_insert_with(|| title_attempt_failure_message(&failure).to_string());
                 let anomaly = match &failure {
                     TitleTranslationAttempt::RecoverableCompletion(anomaly) => *anomaly,
-                    TitleTranslationAttempt::RecoverableQuality(_) => {
+                    TitleTranslationAttempt::RecoverableQuality { .. } => {
                         CompletionAnomalyKind::InvalidStructuredOutput
                     }
                     TitleTranslationAttempt::Output(_) => unreachable!(),
                 };
-                let target_name = target_language_name(target.trim());
-                let payload = title_translation_request_payload_for_attempt(
-                    &attempt_settings,
-                    title,
-                    target,
-                    &target_name,
-                    direct_recovery,
-                );
                 let Some(plan) = completion_retry_plan(
                     &baseline,
                     &attempt_settings,
@@ -169,7 +172,7 @@ pub(super) async fn translate_title_with_context(
                         TitleTranslationAttempt::RecoverableCompletion(anomaly) => {
                             title_completion_failure(anomaly, message)
                         }
-                        TitleTranslationAttempt::RecoverableQuality(_) => {
+                        TitleTranslationAttempt::RecoverableQuality { .. } => {
                             TitleTranslationJobError::limited(message)
                         }
                         TitleTranslationAttempt::Output(_) => unreachable!(),
@@ -178,6 +181,20 @@ pub(super) async fn translate_title_with_context(
                 attempt_settings = plan.settings;
                 direct_recovery |=
                     retry_state.repair_used || !attempt_settings.connection.ollama_thinking;
+                let quality_failure = match &failure {
+                    TitleTranslationAttempt::RecoverableQuality { message, content } => {
+                        Some((content.as_str(), message.as_str()))
+                    }
+                    _ => None,
+                };
+                payload = title_translation_retry_payload(
+                    &attempt_settings,
+                    title,
+                    target,
+                    direct_recovery,
+                    &plan.payload,
+                    quality_failure,
+                );
             }
         }
     }
@@ -186,7 +203,7 @@ pub(super) async fn translate_title_with_context(
 fn title_attempt_failure_message(attempt: &TitleTranslationAttempt) -> &str {
     match attempt {
         TitleTranslationAttempt::RecoverableCompletion(anomaly) => anomaly.message(),
-        TitleTranslationAttempt::RecoverableQuality(issue) => issue,
+        TitleTranslationAttempt::RecoverableQuality { message, .. } => message,
         TitleTranslationAttempt::Output(_) => {
             unreachable!("successful title attempt is not a failure")
         }
@@ -205,7 +222,7 @@ pub(super) fn title_attempt_failure(
         TitleTranslationAttempt::RecoverableCompletion(anomaly) => {
             title_completion_failure(anomaly, message)
         }
-        TitleTranslationAttempt::RecoverableQuality(_) => {
+        TitleTranslationAttempt::RecoverableQuality { .. } => {
             TitleTranslationJobError::limited(message)
         }
         TitleTranslationAttempt::Output(_) => {
@@ -221,15 +238,65 @@ fn title_completion_failure(
     if anomaly == CompletionAnomalyKind::InterruptedStream {
         TitleTranslationJobError::provider_unavailable(message, None)
     } else {
-        TitleTranslationJobError::retryable(message)
+        // The in-process completion recovery chain is exhausted. Invalid/empty model output is
+        // a task-quality failure, not a provider outage or an indefinitely retryable DB failure.
+        TitleTranslationJobError::limited(message)
     }
+}
+
+fn title_translation_source_issue(title: &str) -> Option<&'static str> {
+    let title = title.trim();
+    let stem = title
+        .rsplit_once('.')
+        .filter(|(_, extension)| {
+            matches!(
+                extension.to_ascii_lowercase().as_str(),
+                "cbz" | "cbr" | "cb7" | "zip" | "rar" | "7z" | "pdf"
+            )
+        })
+        .map_or(title, |(stem, _)| stem);
+    // Do not classify arbitrary short names or UUID-prefixed descriptive titles as identifiers.
+    Uuid::parse_str(stem).ok().map(|_| {
+        "Source title is only an opaque UUID filename with no translatable wording; provide a descriptive title before retrying translation"
+    })
+}
+
+fn title_translation_retry_payload(
+    settings: &AISettings,
+    title: &str,
+    target: &str,
+    direct_recovery: bool,
+    planned_payload: &Value,
+    quality_failure: Option<(&str, &str)>,
+) -> Value {
+    let mut payload = title_translation_request_payload_for_attempt(
+        settings,
+        title,
+        target,
+        &target_language_name(target.trim()),
+        direct_recovery,
+    );
+    // Rebuild the settings-dependent fields, but retain the repair messages from the retry plan.
+    // A schema-valid bad translation needs its actual answer and validation issue, not a claim
+    // that its JSON structure was invalid. Keep only the latest business repair to bound input.
+    let repair_messages = match quality_failure {
+        Some((content, issue)) => business_repair_messages(content, issue),
+        None => planned_payload["messages"]
+            .as_array()
+            .map(|messages| messages.iter().skip(2).cloned().collect())
+            .unwrap_or_default(),
+    };
+    if let Some(messages) = payload["messages"].as_array_mut() {
+        messages.extend(repair_messages);
+    }
+    payload
 }
 
 async fn translate_title_attempt(
     settings: &AISettings,
     title: &str,
     target: &str,
-    direct_recovery: bool,
+    request_payload: Value,
     request_context: Option<&AIRequestContext>,
 ) -> std::result::Result<TitleTranslationAttempt, TitleTranslationJobError> {
     let endpoint = chat_endpoint(settings)
@@ -241,14 +308,6 @@ async fn translate_title_attempt(
             TitleTranslationJobError::permanent(format!("failed to build AI client: {err}"))
         })?;
     let target = target.trim();
-    let target_name = target_language_name(target);
-    let request_payload = title_translation_request_payload_for_attempt(
-        settings,
-        title,
-        target,
-        &target_name,
-        direct_recovery,
-    );
     let (response, first_token_deadline) = send_chat_completion_request(
         &client,
         &endpoint,
@@ -343,9 +402,10 @@ async fn translate_title_attempt(
         ));
     }
     if let Some(issue) = translation_quality_issue(title, &translated, target) {
-        return Ok(TitleTranslationAttempt::RecoverableQuality(format!(
-            "AI translation failed validation: {issue}"
-        )));
+        return Ok(TitleTranslationAttempt::RecoverableQuality {
+            message: format!("AI translation failed validation: {issue}"),
+            content,
+        });
     }
     Ok(TitleTranslationAttempt::Output(
         TitleTranslationOutput::Translated(translated),
@@ -732,14 +792,24 @@ pub(crate) async fn preview_title_translation(
     if target.is_empty() {
         return Err(anyhow!("Target language must not be empty"));
     }
+    if let Some(issue) = title_translation_source_issue(title) {
+        return Err(anyhow!(issue));
+    }
     let started = Instant::now();
     let mut attempt_settings = baseline.clone();
     let mut retry_state = CompletionRetryState::default();
     let mut direct_recovery = false;
     let mut first_reason = None;
+    let mut payload = title_translation_request_payload_for_attempt(
+        &attempt_settings,
+        title,
+        target,
+        &target_language_name(target),
+        direct_recovery,
+    );
     loop {
         let attempt =
-            preview_title_translation_attempt(&attempt_settings, title, target, direct_recovery)
+            preview_title_translation_attempt(&attempt_settings, title, target, payload.clone())
                 .await?;
         let (anomaly, reason) = match &attempt {
             Ok(preview) => match preview.validation_error.as_deref() {
@@ -753,14 +823,6 @@ pub(crate) async fn preview_title_translation(
             Err(anomaly) => (*anomaly, anomaly.message()),
         };
         first_reason.get_or_insert_with(|| reason.to_string());
-        let target_name = target_language_name(target);
-        let payload = title_translation_request_payload_for_attempt(
-            &attempt_settings,
-            title,
-            target,
-            &target_name,
-            direct_recovery,
-        );
         let Some(plan) = completion_retry_plan(
             &baseline,
             &attempt_settings,
@@ -783,6 +845,20 @@ pub(crate) async fn preview_title_translation(
         };
         attempt_settings = plan.settings;
         direct_recovery |= retry_state.repair_used || !attempt_settings.connection.ollama_thinking;
+        let quality_failure = attempt.as_ref().ok().and_then(|preview| {
+            Some((
+                preview.raw_output.as_deref()?,
+                preview.validation_error.as_deref()?,
+            ))
+        });
+        payload = title_translation_retry_payload(
+            &attempt_settings,
+            title,
+            target,
+            direct_recovery,
+            &plan.payload,
+            quality_failure,
+        );
     }
 }
 
@@ -790,16 +866,9 @@ async fn preview_title_translation_attempt(
     settings: &AISettings,
     title: &str,
     target: &str,
-    direct_recovery: bool,
+    source_request: Value,
 ) -> Result<std::result::Result<TitleTranslationPreview, CompletionAnomalyKind>> {
     let target_name = target_language_name(target);
-    let source_request = title_translation_request_payload_for_attempt(
-        settings,
-        title,
-        target,
-        &target_name,
-        direct_recovery,
-    );
     let mut effective_request = provider_chat_payload_for_purpose(
         settings,
         source_request.clone(),

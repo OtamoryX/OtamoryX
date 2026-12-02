@@ -62,6 +62,7 @@ const graphStatus = (): WeightedTagGraphStatus => ({
   queuedTaskCount: 0,
   processingTaskCount: 0,
   retryWaitingTaskCount: 0,
+  failedTaskCount: 0,
   paused: false,
   nextRetryAt: null,
   lastError: null,

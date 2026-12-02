@@ -163,6 +163,7 @@ export default {
         queuedTasks: "Queued tasks {count}",
         processingTasks: "Scoring tasks {count}",
         retryWaitingTasks: "Tasks waiting to retry {count}",
+        failedTasks: "Failed task records {count}",
       },
       pausedCache: "Scoring is paused; cached relations remain in use.",
       retryAt: "Next retry: {time}",
