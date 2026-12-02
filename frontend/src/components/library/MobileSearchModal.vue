@@ -31,7 +31,7 @@
               :class="[
               'relative flex h-11 w-11 flex-shrink-0 items-center justify-center rounded border transition-colors',
                 showFilters || activeFilterCount > 0
-                  ? 'bg-[var(--accent)]/20 border-[var(--accent)] text-[var(--accent)]'
+                  ? 'bg-[var(--accent)]/20 border-[var(--accent)] text-[var(--accent-ink)]'
                   : 'bg-[var(--bg-tertiary)] border-[var(--border)] text-[var(--text-secondary)]'
               ]"
             >
@@ -74,21 +74,21 @@
                   <button v-for="tag in tagSuggestions" :key="`${tag.namespace}:${tag.name}`"
                     class="flex items-center w-full px-3 py-2 text-sm hover:bg-[var(--bg-tertiary)] transition-colors"
                     @mousedown.prevent="addTag(tag)">
-                    <span class="text-[var(--accent)] mr-1">{{ tagNamespaceLabel(tag.namespace) }}:</span>
+                    <span class="text-[var(--accent-ink)] mr-1">{{ tagNamespaceLabel(tag.namespace) }}:</span>
                     <span class="text-[var(--text-primary)]">{{ tagDisplayName(tag) }}</span>
                   </button>
                 </div>
               </div>
               <div v-if="selectedTags.length > 0" class="flex flex-wrap gap-1.5 mt-2">
                 <span v-for="tag in selectedTags" :key="tag"
-                  class="inline-flex items-center px-2 py-1 rounded text-xs bg-[var(--accent)]/20 text-[var(--accent)] border border-[var(--accent)]/30">
+                  class="inline-flex items-center px-2 py-1 rounded text-xs bg-[var(--accent)]/20 text-[var(--accent-ink)] border border-[var(--accent)]/30">
                   {{ tag }}
                   <button class="ml-1" @click="removeTag(tag)">×</button>
                 </span>
               </div>
               <div
                 v-if="props.currentFilters?.themeIds?.length"
-                class="mt-2 inline-flex items-center rounded border border-[var(--accent)]/30 bg-[var(--accent)]/15 px-2 py-1 text-xs text-[var(--accent)]"
+                class="mt-2 inline-flex items-center rounded border border-[var(--accent)]/30 bg-[var(--accent)]/15 px-2 py-1 text-xs text-[var(--accent-ink)]"
               >
                 主题筛选
               </div>
@@ -157,7 +157,7 @@
           <div v-if="searchHistory.length > 0 && !query" class="px-4 py-3">
             <div class="flex items-center justify-between mb-2">
               <h3 class="text-xs font-medium text-[var(--text-tertiary)] uppercase tracking-wider">最近搜索</h3>
-              <button @click="clearHistory" class="text-xs text-[var(--accent)] hover:underline">清除</button>
+              <button @click="clearHistory" class="text-xs text-[var(--accent-ink)] hover:underline">清除</button>
             </div>
             <div class="space-y-1">
               <button v-for="(item, index) in recentHistory" :key="index" @click="selectHistory(item)"

@@ -53,7 +53,7 @@
           <h3 class="text-sm font-medium text-[var(--text-primary)]">
             待确认成员
           </h3>
-          <span class="text-[10px] text-amber-400"
+          <span class="text-[10px] text-[var(--warning-ink)]"
             >{{ collectionReviews.length }} 项</span
           >
         </div>
@@ -83,9 +83,9 @@
                 {{ review.archive.pageCount }} 页 ·
                 {{ formatSize(review.archive.fileSize) }}
               </p>
-              <p class="mt-1 text-[10px] text-amber-400">{{ review.reason }}</p>
+              <p class="mt-1 text-[10px] text-[var(--warning-ink)]">{{ review.reason }}</p>
               <button
-                class="mt-2 text-xs text-[var(--accent)] hover:underline"
+                class="mt-2 text-xs text-[var(--accent-ink)] hover:underline"
                 @click="openReader(review.archive.id)"
               >
                 查看内容
@@ -163,7 +163,7 @@
             </div>
             <div
               v-if="member.matchesFilter"
-              class="mt-0.5 text-[10px] text-[var(--accent)]"
+              class="mt-0.5 text-[10px] text-[var(--accent-ink)]"
             >
               命中当前筛选
             </div>
@@ -188,7 +188,9 @@
               ><BookOpenIcon class="w-4 h-4"
             /></span>
             <button
-              class="hidden md:flex h-11 w-11 items-center justify-center text-[var(--text-tertiary)] hover:text-red-400"
+              type="button"
+              class="hidden md:flex h-11 w-11 items-center justify-center text-[var(--text-tertiary)] hover:text-[var(--error-ink)] transition-colors"
+              aria-label="从合集中移出"
               title="从合集中移出"
               @click.stop="$emit('removeMember', member.archive.id)"
             >
@@ -213,7 +215,8 @@
             @click.stop
           >
             <button
-              class="flex h-10 items-center px-3 text-xs text-red-400 hover:bg-red-500/10"
+              type="button"
+              class="flex h-10 items-center px-3 text-xs text-[var(--error-ink)] hover:bg-[var(--error-ink)]/10"
               @click="
                 $emit('removeMember', member.archive.id);
                 memberActionId = null;

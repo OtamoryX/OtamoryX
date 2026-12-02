@@ -2,11 +2,6 @@
   <div
     class="loading-placeholder w-full h-full flex justify-center items-center relative overflow-hidden pointer-events-none"
   >
-    <!-- 动态背景粒子 -->
-    <div class="absolute inset-0 opacity-40">
-      <div class="loading-particles absolute inset-0" />
-    </div>
-
     <!-- 立体书本翻页动画容器 -->
     <div
       class="relative z-0 flex flex-col justify-center items-center pointer-events-none"
@@ -89,10 +84,10 @@
 
           <!-- 翻页动画 - 第二页（带角度） -->
           <div
-            class="book-page-angled-2 absolute inset-0.5 bg-linear-to-r from-blue-50 via-blue-25 to-white rounded-md border border-blue-200 transform-gpu"
+            class="book-page-angled-2 absolute inset-0.5 bg-linear-to-r from-[#fdf9f0] via-[#f3ebdc] to-[#e6dbc7] rounded-md border border-[#d9cdb8] transform-gpu"
           >
             <div
-              class="absolute inset-2 bg-linear-to-br from-blue-50 to-white rounded-sm"
+              class="absolute inset-2 bg-linear-to-br from-[#fdf9f0] to-[#efe6d6] rounded-sm"
             >
               <!-- 模拟文字行 - 蓝色主题 -->
               <div
@@ -115,7 +110,7 @@
               />
               <!-- 页面折痕和阴影 -->
               <div
-                class="absolute top-0 left-0 bottom-0 w-px bg-linear-to-b from-transparent via-blue-400 to-transparent opacity-50"
+                class="absolute top-0 left-0 bottom-0 w-px bg-linear-to-b from-transparent via-[#c9a77f] to-transparent opacity-50"
               />
             </div>
             <!-- 翻页时的动态阴影 -->
@@ -124,21 +119,12 @@
             />
           </div>
         </div>
-
-        <!-- 发光光环效果 -->
-        <div
-          class="absolute -inset-8 bg-gradient-radial from-blue-400/25 via-blue-400/10 to-transparent rounded-full blur-xl animate-pulse"
-        />
-        <!-- 内层光环 -->
-        <div
-          class="absolute -inset-4 bg-gradient-radial from-white/15 via-transparent to-transparent rounded-full blur-lg"
-        />
       </div>
 
       <!-- 可选的加载文字 -->
       <div
         v-if="showText"
-        class="mt-6 text-white/70 text-sm font-medium tracking-wide animate-pulse"
+        class="mt-6 text-[#cfc5b6] text-sm font-medium"
       >
         {{ text }}
       </div>
@@ -327,48 +313,4 @@ withDefaults(defineProps<Props>(), {
   }
 }
 
-/* 径向渐变支持 */
-.bg-gradient-radial {
-  background-image: radial-gradient(var(--tw-gradient-stops));
-}
-
-/* 额外的粒子效果 */
-.loading-particles {
-  background-image:
-    radial-gradient(2px 2px at 20px 30px, rgba(59, 130, 246, 0.3), transparent),
-    radial-gradient(
-      2px 2px at 40px 70px,
-      rgba(147, 197, 253, 0.4),
-      transparent
-    ),
-    radial-gradient(1px 1px at 90px 40px, rgba(59, 130, 246, 0.5), transparent),
-    radial-gradient(
-      1px 1px at 130px 80px,
-      rgba(147, 197, 253, 0.3),
-      transparent
-    ),
-    radial-gradient(2px 2px at 160px 30px, rgba(59, 130, 246, 0.4), transparent);
-  background-repeat: repeat;
-  background-size: 200px 100px;
-  animation: particles-drift 20s linear infinite;
-}
-
-@keyframes particles-drift {
-  0% {
-    background-position:
-      0 0,
-      0 0,
-      0 0,
-      0 0,
-      0 0;
-  }
-  100% {
-    background-position:
-      -200px 0,
-      -200px 0,
-      -200px 0,
-      -200px 0,
-      -200px 0;
-  }
-}
 </style>

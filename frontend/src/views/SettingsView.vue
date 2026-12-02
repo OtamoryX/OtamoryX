@@ -1,22 +1,18 @@
 <template>
   <BasePageView theme="settings">
-    <div class="settings-view w-full p-4 sm:p-6">
+    <div class="settings-view w-full px-4 pb-10 pt-4 sm:px-6 sm:pt-5 lg:px-8">
       <div class="mx-auto w-full max-w-7xl">
-        <GlassCard size="sm" radius="lg">
-          <div class="flex items-start justify-between gap-4">
-            <div>
-              <h1 class="text-2xl font-medium text-[var(--text-primary)]">
-                {{ pageTitle }}
-              </h1>
-              <p class="mt-1 text-sm text-[var(--text-secondary)]">
-                {{ pageSubtitle }}
-              </p>
-            </div>
-          </div>
-        </GlassCard>
+        <header class="min-w-0">
+          <h1 class="text-xl font-medium text-[var(--text-primary)] sm:text-2xl">
+            {{ pageTitle }}
+          </h1>
+          <p class="mt-0.5 text-xs text-[var(--text-secondary)] sm:text-sm">
+            {{ pageSubtitle }}
+          </p>
+        </header>
 
         <div
-          class="mt-6 grid grid-cols-1 gap-6 lg:grid-cols-[260px_minmax(0,1fr)]"
+          class="mt-5 grid grid-cols-1 gap-6 lg:grid-cols-[260px_minmax(0,1fr)]"
         >
           <SettingsNav
             :items="tabs"
@@ -570,7 +566,6 @@ import BaseModal from "@/components/base/BaseModal.vue";
 import ConfirmModal from "@/components/common/ConfirmModal.vue";
 import DirectoryBrowser from "@/components/DirectoryBrowser.vue";
 import GlassButton from "@/components/base/GlassButton.vue";
-import GlassCard from "@/components/base/GlassCard.vue";
 import GlassInput from "@/components/base/GlassInput.vue";
 import SettingsNav, {
   type SettingsNavItem,
@@ -2447,13 +2442,13 @@ const pluginExecutionsModalTitle = computed(() => {
 const executionStatusClass = (status: string): string => {
   switch (status) {
     case "success":
-      return "bg-green-500/15 text-green-500";
+      return "bg-[var(--positive-ink)]/15 text-[var(--positive-ink)]";
     case "failed":
       return "bg-red-500/15 text-red-500";
     case "running":
-      return "bg-blue-500/15 text-blue-500";
+      return "bg-[var(--accent)]/15 text-[var(--accent-ink)]";
     case "pending":
-      return "bg-yellow-500/15 text-yellow-600";
+      return "bg-[var(--warning-ink)]/15 text-[var(--warning-ink)]";
     default:
       return "bg-[var(--bg-card)] text-[var(--text-secondary)]";
   }

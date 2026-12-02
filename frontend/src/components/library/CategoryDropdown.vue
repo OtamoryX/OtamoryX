@@ -162,7 +162,7 @@
                 :class="[
                   'flex-1 flex items-center justify-between rounded-lg px-2.5 py-2.5 transition-[opacity,transform] duration-200',
                   selectedCategoryId === category.id
-                    ? 'bg-[var(--accent)]/12 text-[var(--accent-ink)] ring-1 ring-[var(--accent)]/30'
+                    ? 'bg-[var(--bg-tertiary)] text-[var(--text-primary)]'
                     : 'text-[var(--text-primary)] hover:bg-[var(--bg-tertiary)]',
                 ]"
                 @click="selectCategory(category.id)"

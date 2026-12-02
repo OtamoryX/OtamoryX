@@ -1,18 +1,19 @@
 <template>
   <div
     class="fixed bottom-0 left-0 right-0 z-40 md:hidden bg-[var(--bg-primary)] border-t border-[var(--border)] pb-[env(safe-area-inset-bottom,0px)]"
-    style="height: calc(env(safe-area-inset-bottom, 0px) + 52px)"
+    style="height: calc(env(safe-area-inset-bottom, 0px) + 56px)"
   >
     <div
-      class="h-[52px] overflow-x-auto overflow-y-hidden flex items-center px-4 gap-2 scrollbar-hide"
+      class="h-[56px] overflow-x-auto overflow-y-hidden flex items-center px-4 gap-2 scrollbar-hide snap-x"
     >
       <!-- 全部标签 -->
       <button
+        type="button"
         :class="[
-          'flex-shrink-0 max-w-32 truncate px-3 h-10 rounded-lg text-xs font-medium transition-colors duration-150',
+          'snap-start flex-shrink-0 max-w-32 truncate px-3 h-11 rounded-lg text-xs font-medium transition-colors duration-150',
           !selectedCategoryId
             ? 'bg-[var(--bg-tertiary)] text-[var(--text-primary)] ring-1 ring-inset ring-[var(--border)]'
-            : 'bg-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--border)]',
+            : 'bg-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-tertiary)]',
         ]"
         style="min-width: 64px"
         :aria-pressed="!selectedCategoryId"
@@ -25,11 +26,12 @@
       <button
         v-for="category in categories"
         :key="category.id"
+        type="button"
         :class="[
-          'flex-shrink-0 max-w-32 truncate px-3 h-10 rounded-lg text-xs font-medium transition-colors duration-150',
+          'snap-start flex-shrink-0 max-w-32 truncate px-3 h-11 rounded-lg text-xs font-medium transition-colors duration-150',
           selectedCategoryId === category.id
             ? 'bg-[var(--bg-tertiary)] text-[var(--text-primary)] ring-1 ring-inset ring-[var(--border)]'
-            : 'bg-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--border)]',
+            : 'bg-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-tertiary)]',
         ]"
         style="min-width: 64px"
         :aria-pressed="selectedCategoryId === category.id"
@@ -40,7 +42,7 @@
 
       <!-- 创建按钮 -->
       <button
-        class="flex-shrink-0 w-10 h-10 rounded bg-[var(--bg-tertiary)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--border)] transition-colors flex items-center justify-center"
+        class="snap-start flex-shrink-0 w-11 h-11 rounded-lg bg-[var(--bg-tertiary)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--border)] transition-colors flex items-center justify-center"
         type="button"
         aria-label="创建分类"
         @click="createCategory"

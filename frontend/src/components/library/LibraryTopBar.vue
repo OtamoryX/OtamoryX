@@ -68,6 +68,7 @@
         class="flex shrink-0 items-center rounded-lg border border-[var(--border)] bg-[var(--bg-tertiary)] p-1"
       >
         <button
+          type="button"
           class="h-8 rounded-md px-3 text-sm transition-colors"
           :class="
             viewMode === 'single'
@@ -80,6 +81,7 @@
           单本
         </button>
         <button
+          type="button"
           class="h-8 rounded-md px-3 text-sm transition-colors"
           :class="
             viewMode === 'collections'
@@ -92,6 +94,7 @@
           合集
         </button>
         <button
+          type="button"
           class="h-8 rounded-md px-3 text-sm transition-colors"
           :class="
             viewMode === 'versions'
@@ -110,15 +113,18 @@
         <div class="flex items-center gap-2">
           <div class="relative min-w-0 flex-1">
             <input
+              ref="desktopSearchInput"
               v-model="localSearchQuery"
               type="text"
               aria-label="搜索漫画或标签"
               placeholder="搜索漫画或标签"
-              class="h-10 w-full rounded-lg border border-[var(--border)] bg-[var(--bg-card)] px-3 pl-9 text-sm text-[var(--text-primary)] placeholder-[var(--text-tertiary)] transition-colors focus:border-[var(--accent)] focus:bg-[var(--bg-card)] focus:outline-none"
+              class="h-10 w-full rounded-lg border border-[var(--border)] bg-[var(--bg-card)] pl-9 pr-9 text-sm text-[var(--text-primary)] placeholder-[var(--text-tertiary)] transition-colors focus:border-[var(--accent)] focus:bg-[var(--bg-card)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)]"
+              @focus="isSearchFocused = true"
+              @blur="isSearchFocused = false"
               @input="handleSearch"
             />
             <svg
-              class="absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--text-tertiary)]"
+              class="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--text-tertiary)]"
               fill="none"
               stroke="currentColor"
               viewBox="0 0 24 24"
@@ -131,6 +137,23 @@
                 d="M21 21l-6-6m2-5a7 7 0 11-14 0a7 7 0 0114 0z"
               />
             </svg>
+            <button
+              v-if="localSearchQuery"
+              type="button"
+              class="absolute right-1.5 top-1/2 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-md text-[var(--text-tertiary)] transition-colors hover:bg-[var(--bg-tertiary)] hover:text-[var(--text-primary)]"
+              aria-label="清除搜索"
+              title="清除搜索"
+              @click="clearSearch"
+            >
+              <svg class="h-3.5 w-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
+              </svg>
+            </button>
+            <kbd
+              v-else-if="!isSearchFocused"
+              aria-hidden="true"
+              class="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 rounded border border-[var(--border)] bg-[var(--bg-secondary)] px-1.5 py-0.5 font-mono text-[11px] leading-none text-[var(--text-tertiary)]"
+            >/</kbd>
           </div>
 
           <button
@@ -182,7 +205,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, watch } from "vue";
+import { onMounted, onUnmounted, ref, watch } from "vue";
 import CategoryDropdown from "@/components/library/CategoryDropdown.vue";
 import type { Category } from "@/types/api";
 
@@ -215,6 +238,8 @@ const emit = defineEmits<{
 }>();
 
 const localSearchQuery = ref(props.searchQuery);
+const desktopSearchInput = ref<HTMLInputElement | null>(null);
+const isSearchFocused = ref(false);
 
 watch(
   () => props.searchQuery,
@@ -226,4 +251,45 @@ watch(
 const handleSearch = () => {
   emit("search", localSearchQuery.value);
 };
+
+const clearSearch = () => {
+  localSearchQuery.value = "";
+  emit("search", "");
+  desktopSearchInput.value?.focus();
+};
+
+const handleShortcutKeydown = (event: KeyboardEvent) => {
+  if (
+    event.key !== "/" ||
+    event.ctrlKey ||
+    event.metaKey ||
+    event.altKey ||
+    event.shiftKey
+  ) {
+    return;
+  }
+  const target = event.target as HTMLElement | null;
+  if (
+    target &&
+    (target.tagName === "INPUT" ||
+      target.tagName === "TEXTAREA" ||
+      target.tagName === "SELECT" ||
+      target.isContentEditable)
+  ) {
+    return;
+  }
+  const input = desktopSearchInput.value;
+  if (!input || input.offsetParent === null) return;
+  event.preventDefault();
+  input.focus();
+  input.select();
+};
+
+onMounted(() => {
+  document.addEventListener("keydown", handleShortcutKeydown);
+});
+
+onUnmounted(() => {
+  document.removeEventListener("keydown", handleShortcutKeydown);
+});
 </script>

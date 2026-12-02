@@ -16,7 +16,7 @@
           :aria-selected="flatIndex(namespace, tag.name) === activeIndex"
           @click="selectTag(namespace as string, tag.name)"
           @mouseenter="activeIndex = flatIndex(namespace, tag.name)">
-          <span class="text-[var(--accent)] mr-1">{{ tagNamespaceLabel(String(namespace)) }}:</span>
+          <span class="text-[var(--accent-ink)] mr-1">{{ tagNamespaceLabel(String(namespace)) }}:</span>
           <span class="text-[var(--text-primary)]">{{ tagDisplayName(tag) }}</span>
         </button>
       </template>

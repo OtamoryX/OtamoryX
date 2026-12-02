@@ -100,7 +100,7 @@
               </div>
               <div
                 v-if="member.isRecommended"
-                class="mt-2 text-xs text-emerald-400"
+                class="mt-2 text-xs text-[var(--positive-ink)]"
               >
                 推荐保留：{{ member.recommendationReasons.join("；") }}
               </div>

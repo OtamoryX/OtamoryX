@@ -43,7 +43,7 @@
             <span
               v-for="format in systemSettings.supportedFormats"
               :key="format"
-              class="rounded-full border border-[var(--accent)]/30 bg-[var(--accent)]/15 px-2 py-1 text-xs text-[var(--accent)]"
+              class="rounded-full border border-[var(--accent)]/30 bg-[var(--accent)]/15 px-2 py-1 text-xs text-[var(--accent-ink)]"
             >
               .{{ format }}
             </span>

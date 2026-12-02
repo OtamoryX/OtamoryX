@@ -16,18 +16,18 @@
               v-model="categoryType"
               type="radio"
               value="static"
-              class="h-4 w-4 text-[var(--accent)] bg-[var(--bg-tertiary)] border-[var(--border)] focus:ring-[var(--accent)] focus:ring-offset-0 rounded"
+              class="h-4 w-4 text-[var(--accent-ink)] bg-[var(--bg-tertiary)] border-[var(--border)] focus:ring-[var(--accent)] focus:ring-offset-0 rounded"
             />
-            <span class="ml-3 text-sm text-[var(--text-primary)] group-hover:text-[var(--accent)]">静态分类</span>
+            <span class="ml-3 text-sm text-[var(--text-primary)] group-hover:text-[var(--accent-ink)]">静态分类</span>
           </label>
           <label class="flex items-center cursor-pointer group">
             <input
               v-model="categoryType"
               type="radio"
               value="dynamic"
-              class="h-4 w-4 text-[var(--accent)] bg-[var(--bg-tertiary)] border-[var(--border)] focus:ring-[var(--accent)] focus:ring-offset-0 rounded"
+              class="h-4 w-4 text-[var(--accent-ink)] bg-[var(--bg-tertiary)] border-[var(--border)] focus:ring-[var(--accent)] focus:ring-offset-0 rounded"
             />
-            <span class="ml-3 text-sm text-[var(--text-primary)] group-hover:text-[var(--accent)]">动态分类</span>
+            <span class="ml-3 text-sm text-[var(--text-primary)] group-hover:text-[var(--accent-ink)]">动态分类</span>
           </label>
         </div>
       </div>
@@ -36,14 +36,14 @@
       <div>
         <label for="name"
 class="block text-sm font-medium text-[var(--text-primary)] mb-2">
-          分类名称 <span class="text-red-400">*</span>
+          分类名称 <span class="text-[var(--error-ink)]">*</span>
         </label>
         <input
           id="name"
           v-model="form.name"
           type="text"
           required
-          class="w-full px-4 py-3 bg-[var(--bg-tertiary)] border border-[var(--border)] rounded-lg text-[var(--text-primary)] placeholder-[var(--text-tertiary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)] focus:bg-[var(--bg-secondary)] transition-all"
+          class="w-full px-4 py-3 bg-[var(--bg-tertiary)] border border-[var(--border)] rounded-lg text-[var(--text-primary)] placeholder-[var(--text-tertiary)] focus:border-[var(--accent)] focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus:bg-[var(--bg-secondary)] transition-colors"
           placeholder="输入分类名称"
         />
       </div>
@@ -60,7 +60,7 @@ class="block text-sm font-medium text-[var(--text-primary)] mb-2">
           id="description"
           v-model="form.description"
           rows="3"
-          class="w-full px-4 py-3 bg-[var(--bg-tertiary)] border border-[var(--border)] rounded-lg text-[var(--text-primary)] placeholder-[var(--text-tertiary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)] focus:bg-[var(--bg-secondary)] transition-all resize-none"
+          class="w-full px-4 py-3 bg-[var(--bg-tertiary)] border border-[var(--border)] rounded-lg text-[var(--text-primary)] placeholder-[var(--text-tertiary)] focus:border-[var(--accent)] focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus:bg-[var(--bg-secondary)] transition-colors resize-none"
           placeholder="输入分类描述（可选）"
         />
       </div>
@@ -75,8 +75,8 @@ class="block text-sm font-medium text-[var(--text-primary)] mb-2">
             :class="[
               'p-2 rounded-lg',
               isStatic
-                ? 'bg-purple-500/20 text-purple-300'
-                : 'bg-green-500/20 text-green-300',
+                ? 'bg-[var(--accent)]/15 text-[var(--accent-ink)]'
+                : 'bg-[var(--positive-ink)]/15 text-[var(--positive-ink)]',
             ]"
           >
             <svg
@@ -122,7 +122,7 @@ class="block text-sm font-medium text-[var(--text-primary)] mb-2">
       <!-- 动态分类的搜索条件 -->
       <div v-if="!isEditing && categoryType === 'dynamic'"
 class="space-y-4">
-        <h4 class="text-sm font-semibold text-[var(--accent)] flex items-center">
+        <h4 class="text-sm font-semibold text-[var(--accent-ink)] flex items-center">
           <svg
             class="w-4 h-4 mr-2"
             fill="none"
@@ -152,7 +152,7 @@ class="space-y-4">
             <input
               v-model="searchParams.query"
               type="text"
-              class="w-full px-4 py-3 bg-[var(--bg-secondary)] border border-[var(--border)] rounded-lg text-[var(--text-primary)] placeholder-[var(--text-tertiary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)] focus:bg-[var(--bg-secondary)] transition-all"
+              class="w-full px-4 py-3 bg-[var(--bg-secondary)] border border-[var(--border)] rounded-lg text-[var(--text-primary)] placeholder-[var(--text-tertiary)] focus:border-[var(--accent)] focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus:bg-[var(--bg-secondary)] transition-colors"
               placeholder="例如：海贼王"
             />
           </div>
@@ -163,7 +163,7 @@ class="space-y-4">
               <input
                 v-model.number="searchParams.minPages"
                 type="number"
-                class="w-full px-4 py-3 bg-[var(--bg-secondary)] border border-[var(--border)] rounded-lg text-[var(--text-primary)] placeholder-[var(--text-tertiary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)] focus:bg-[var(--bg-secondary)] transition-all"
+                class="w-full px-4 py-3 bg-[var(--bg-secondary)] border border-[var(--border)] rounded-lg text-[var(--text-primary)] placeholder-[var(--text-tertiary)] focus:border-[var(--accent)] focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus:bg-[var(--bg-secondary)] transition-colors"
                 placeholder="0"
               />
             </div>
@@ -172,7 +172,7 @@ class="space-y-4">
               <input
                 v-model.number="searchParams.maxPages"
                 type="number"
-                class="w-full px-4 py-3 bg-[var(--bg-secondary)] border border-[var(--border)] rounded-lg text-[var(--text-primary)] placeholder-[var(--text-tertiary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)] focus:bg-[var(--bg-secondary)] transition-all"
+                class="w-full px-4 py-3 bg-[var(--bg-secondary)] border border-[var(--border)] rounded-lg text-[var(--text-primary)] placeholder-[var(--text-tertiary)] focus:border-[var(--accent)] focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus:bg-[var(--bg-secondary)] transition-colors"
                 placeholder="999"
               />
             </div>
@@ -183,7 +183,7 @@ class="space-y-4">
             <input
               v-model="tagsInput"
               type="text"
-              class="w-full px-4 py-3 bg-[var(--bg-secondary)] border border-[var(--border)] rounded-lg text-[var(--text-primary)] placeholder-[var(--text-tertiary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)] focus:bg-[var(--bg-secondary)] transition-all"
+              class="w-full px-4 py-3 bg-[var(--bg-secondary)] border border-[var(--border)] rounded-lg text-[var(--text-primary)] placeholder-[var(--text-tertiary)] focus:border-[var(--accent)] focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus:bg-[var(--bg-secondary)] transition-colors"
               placeholder="例如：少年漫画,冒险"
             />
           </div>
@@ -194,12 +194,12 @@ class="space-y-4">
               <input
                 v-model="searchParams.createdAfter"
                 type="date"
-                class="w-full px-4 py-3 bg-[var(--bg-secondary)] border border-[var(--border)] rounded-lg text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)] focus:bg-[var(--bg-secondary)] transition-all"
+                class="w-full px-4 py-3 bg-[var(--bg-secondary)] border border-[var(--border)] rounded-lg text-[var(--text-primary)] focus:border-[var(--accent)] focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus:bg-[var(--bg-secondary)] transition-colors"
               />
               <input
                 v-model="searchParams.createdBefore"
                 type="date"
-                class="w-full px-4 py-3 bg-[var(--bg-secondary)] border border-[var(--border)] rounded-lg text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)] focus:bg-[var(--bg-secondary)] transition-all"
+                class="w-full px-4 py-3 bg-[var(--bg-secondary)] border border-[var(--border)] rounded-lg text-[var(--text-primary)] focus:border-[var(--accent)] focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus:bg-[var(--bg-secondary)] transition-colors"
               />
             </div>
           </div>
@@ -209,7 +209,7 @@ class="space-y-4">
             <div class="grid grid-cols-2 gap-4">
               <select
                 v-model="searchParams.sortBy"
-                class="w-full px-4 py-3 bg-[var(--bg-secondary)] border border-[var(--border)] rounded-lg text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)] focus:bg-[var(--bg-secondary)] transition-all"
+                class="w-full px-4 py-3 bg-[var(--bg-secondary)] border border-[var(--border)] rounded-lg text-[var(--text-primary)] focus:border-[var(--accent)] focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus:bg-[var(--bg-secondary)] transition-colors"
               >
                 <option value="createdAt">添加时间</option>
                 <option value="title">标题</option>
@@ -219,7 +219,7 @@ class="space-y-4">
               </select>
               <select
                 v-model="searchParams.sortOrder"
-                class="w-full px-4 py-3 bg-[var(--bg-secondary)] border border-[var(--border)] rounded-lg text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)] focus:bg-[var(--bg-secondary)] transition-all"
+                class="w-full px-4 py-3 bg-[var(--bg-secondary)] border border-[var(--border)] rounded-lg text-[var(--text-primary)] focus:border-[var(--accent)] focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus:bg-[var(--bg-secondary)] transition-colors"
               >
                 <option value="asc">升序</option>
                 <option value="desc">降序</option>
@@ -235,8 +235,9 @@ class="space-y-4">
         <!-- 删除按钮（仅编辑时显示） -->
         <button
           v-if="isEditing"
+          type="button"
           :disabled="isLoading"
-          class="px-6 py-2 bg-red-600/20 hover:bg-red-600/30 text-red-300 border border-red-400/30 rounded-lg transition-all duration-200 disabled:opacity-50 disabled:cursor-not-allowed flex items-center"
+          class="px-6 py-2 bg-[var(--error-ink)]/12 hover:bg-[var(--error-ink)]/20 text-[var(--error-ink)] border border-[var(--error-ink)]/30 rounded-lg transition-colors duration-200 disabled:opacity-50 disabled:cursor-not-allowed flex items-center"
           @click="handleDelete"
         >
           <svg
@@ -260,14 +261,15 @@ class="space-y-4">
         <div class="flex space-x-3">
           <button
             type="button"
-            class="px-6 py-2 text-[var(--text-secondary)] hover:text-[var(--text-primary)] bg-[var(--bg-tertiary)] hover:bg-[var(--bg-tertiary)] rounded-lg transition-all duration-200"
+            class="px-6 py-2 text-[var(--text-secondary)] hover:text-[var(--text-primary)] bg-[var(--bg-tertiary)] hover:bg-[var(--bg-tertiary)] rounded-lg transition-colors duration-200"
             @click="$emit('close')"
           >
             取消
           </button>
           <button
+            type="button"
             :disabled="isLoading || !form.name?.trim()"
-            class="px-6 py-2 bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white rounded-lg transition-all duration-200 disabled:opacity-50 disabled:cursor-not-allowed flex items-center"
+            class="px-6 py-2 bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white rounded-lg transition-colors duration-200 disabled:opacity-50 disabled:cursor-not-allowed flex items-center"
             @click="handleSubmit"
           >
             <svg

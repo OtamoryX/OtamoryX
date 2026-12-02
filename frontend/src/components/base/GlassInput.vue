@@ -2,7 +2,7 @@
   <div class="glass-input-group">
     <label v-if="label" :for="inputId" class="block text-sm font-medium text-[var(--text-primary)] mb-1.5">
       {{ label }}
-      <span v-if="required" class="text-red-500 ml-0.5">*</span>
+      <span v-if="required" class="text-[var(--error-ink)] ml-0.5">*</span>
     </label>
 
     <div class="relative">
@@ -21,17 +21,17 @@
         :readonly="readonly"
         :maxlength="maxlength"
         :class="[
-          'glass-input w-full transition-all duration-200',
+          'glass-input w-full transition-colors duration-200',
           'bg-[var(--bg-tertiary)] border border-[var(--border)]',
           'text-[var(--text-primary)] placeholder-[var(--text-tertiary)]',
-          'focus:outline-none focus:ring-2 focus:ring-[var(--accent)]/40 focus:border-[var(--accent)]',
+          'focus:ring-2 focus:ring-[var(--accent)]/40 focus:border-[var(--accent)]',
           'hover:border-[var(--text-tertiary)]',
           'disabled:opacity-50 disabled:cursor-not-allowed',
           sizeClasses,
           radiusClasses,
           $slots.prefix && 'pl-10',
           $slots.suffix && 'pr-10',
-          error && 'border-red-500 focus:ring-red-500/40 focus:border-red-500',
+          error && 'border-[var(--error-ink)] focus:ring-[var(--error-ink)]/40 focus:border-[var(--error-ink)]',
           className,
         ]"
         @input="handleInput"
@@ -59,7 +59,7 @@
     </div>
 
     <div v-if="error || helperText" class="mt-1 text-sm">
-      <div v-if="error" class="text-red-500">{{ error }}</div>
+      <div v-if="error" role="alert" class="text-[var(--error-ink)]">{{ error }}</div>
       <div v-else-if="helperText" class="text-[var(--text-tertiary)]">{{ helperText }}</div>
     </div>
   </div>

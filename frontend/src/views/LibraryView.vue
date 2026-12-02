@@ -54,22 +54,23 @@
           @archive-contextmenu="handleArchiveContextMenu"
         />
 
-        <!-- 移动端：活跃筛选 chips 条 -->
+        <!-- 活跃筛选 chips 条（桌面端与移动端共用）-->
         <div
           v-if="searchQuery || activeFilterCount > 0"
-          class="md:hidden px-3 py-2 flex items-center gap-2 overflow-x-auto border-b border-[var(--border)] bg-[var(--bg-primary)]"
+          class="px-4 py-2 sm:px-6 flex items-center gap-2 overflow-x-auto md:flex-wrap border-b border-[var(--border)] bg-[var(--bg-primary)]"
           style="scrollbar-width: none"
         >
           <!-- 搜索词 chip -->
           <span
             v-if="searchQuery"
-            class="inline-flex items-center gap-1 flex-shrink-0 px-2.5 py-1 rounded-full text-xs bg-[var(--accent)]/20 text-[var(--accent-ink)] border border-[var(--accent)]/30"
+            class="inline-flex items-center gap-1 flex-shrink-0 pl-2.5 pr-1 py-0.5 rounded-full text-xs bg-[var(--accent)]/12 text-[var(--accent-ink)] border border-[var(--accent)]/30"
           >
             <svg
               class="w-3 h-3"
               fill="none"
               stroke="currentColor"
               viewBox="0 0 24 24"
+              aria-hidden="true"
             >
               <path
                 stroke-linecap="round"
@@ -78,25 +79,37 @@
                 d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"
               />
             </svg>
-            {{ searchQuery }}
-            <button @click="handleClearSearch">×</button>
+            <span>{{ searchQuery }}</span>
+            <button
+              type="button"
+              class="inline-flex h-5 w-5 items-center justify-center rounded-full hover:bg-[var(--accent)]/15 transition-colors"
+              aria-label="移除搜索条件"
+              @click="handleClearSearch"
+            >×</button>
           </span>
           <!-- 标签 chips -->
           <span
             v-for="tag in advancedFilters.tags || []"
             :key="tag"
-            class="inline-flex items-center gap-1 flex-shrink-0 px-2.5 py-1 rounded-full text-xs bg-[var(--bg-tertiary)] text-[var(--text-secondary)] border border-[var(--border)]"
+            class="inline-flex items-center gap-1 flex-shrink-0 pl-2.5 pr-1 py-0.5 rounded-full text-xs bg-[var(--bg-tertiary)] text-[var(--text-secondary)] border border-[var(--border)]"
           >
-            {{ tag }}
-            <button @click="removeActiveTag(tag)">×</button>
+            <span>{{ tag }}</span>
+            <button
+              type="button"
+              class="inline-flex h-5 w-5 items-center justify-center rounded-full hover:bg-[var(--bg-card)] hover:text-[var(--text-primary)] transition-colors"
+              :aria-label="`移除标签 ${tag}`"
+              @click="removeActiveTag(tag)"
+            >×</button>
           </span>
           <span
             v-if="advancedFilters.themeIds?.length"
-            class="inline-flex items-center gap-1 flex-shrink-0 px-2.5 py-1 rounded-full text-xs bg-[var(--accent)]/15 text-[var(--accent-ink)] border border-[var(--accent)]/30"
+            class="inline-flex items-center gap-1 flex-shrink-0 pl-2.5 pr-1 py-0.5 rounded-full text-xs bg-[var(--accent)]/12 text-[var(--accent-ink)] border border-[var(--accent)]/30"
             :title="selectedThemeLabel ? `主题：${selectedThemeLabel}` : '主题筛选'"
           >
             主题<span v-if="selectedThemeLabel" class="max-w-[12rem] truncate">：{{ selectedThemeLabel }}</span>
             <button
+              type="button"
+              class="inline-flex h-5 w-5 items-center justify-center rounded-full hover:bg-[var(--accent)]/15 transition-colors"
               :aria-label="selectedThemeLabel ? `移除主题：${selectedThemeLabel}` : '移除主题筛选'"
               @click="removeThemeFilter"
             >×</button>
@@ -107,33 +120,51 @@
               advancedFilters.minPages != null ||
               advancedFilters.maxPages != null
             "
-            class="inline-flex items-center gap-1 flex-shrink-0 px-2.5 py-1 rounded-full text-xs bg-[var(--bg-tertiary)] text-[var(--text-secondary)] border border-[var(--border)]"
+            class="inline-flex items-center gap-1 flex-shrink-0 pl-2.5 pr-1 py-0.5 rounded-full text-xs bg-[var(--bg-tertiary)] text-[var(--text-secondary)] border border-[var(--border)] tabular-nums"
           >
-            页数 {{ advancedFilters.minPages ?? "?" }}~{{
+            <span>页数 {{ advancedFilters.minPages ?? "?" }}~{{
               advancedFilters.maxPages ?? "?"
-            }}
-            <button @click="removePageFilter">×</button>
+            }}</span>
+            <button
+              type="button"
+              class="inline-flex h-5 w-5 items-center justify-center rounded-full hover:bg-[var(--bg-card)] hover:text-[var(--text-primary)] transition-colors"
+              aria-label="移除页数筛选"
+              @click="removePageFilter"
+            >×</button>
           </span>
           <span
             v-if="
               advancedFilters.minFileSize != null ||
               advancedFilters.maxFileSize != null
             "
-            class="inline-flex items-center gap-1 flex-shrink-0 px-2.5 py-1 rounded-full text-xs bg-[var(--bg-tertiary)] text-[var(--text-secondary)] border border-[var(--border)]"
-            >文件大小<button @click="removeFileSizeFilter">×</button></span
+            class="inline-flex items-center gap-1 flex-shrink-0 pl-2.5 pr-1 py-0.5 rounded-full text-xs bg-[var(--bg-tertiary)] text-[var(--text-secondary)] border border-[var(--border)]"
           >
+            <span>文件大小</span>
+            <button
+              type="button"
+              class="inline-flex h-5 w-5 items-center justify-center rounded-full hover:bg-[var(--bg-card)] hover:text-[var(--text-primary)] transition-colors"
+              aria-label="移除文件大小筛选"
+              @click="removeFileSizeFilter"
+            >×</button>
+          </span>
           <!-- 日期范围 chip -->
           <span
             v-if="advancedFilters.createdAfter || advancedFilters.createdBefore"
-            class="inline-flex items-center gap-1 flex-shrink-0 px-2.5 py-1 rounded-full text-xs bg-[var(--bg-tertiary)] text-[var(--text-secondary)] border border-[var(--border)]"
+            class="inline-flex items-center gap-1 flex-shrink-0 pl-2.5 pr-1 py-0.5 rounded-full text-xs bg-[var(--bg-tertiary)] text-[var(--text-secondary)] border border-[var(--border)]"
           >
-            时间筛选
-            <button @click="removeDateFilter">×</button>
+            <span>时间筛选</span>
+            <button
+              type="button"
+              class="inline-flex h-5 w-5 items-center justify-center rounded-full hover:bg-[var(--bg-card)] hover:text-[var(--text-primary)] transition-colors"
+              aria-label="移除时间筛选"
+              @click="removeDateFilter"
+            >×</button>
           </span>
           <!-- 重置全部 -->
           <button
             v-if="activeFilterCount > 0 || searchQuery"
-            class="flex-shrink-0 ml-auto px-3 py-1 text-xs text-red-400 hover:text-red-300 transition-colors"
+            type="button"
+            class="flex-shrink-0 ml-auto px-2.5 py-1 rounded text-xs font-medium text-[var(--error-ink)] hover:bg-[var(--error-ink)]/10 transition-colors"
             @click="handleMobileClearAll"
           >
             清除全部
@@ -149,7 +180,7 @@
                 </h2>
                 <button
                   v-if="collectionReviews.length"
-                  class="inline-flex items-center gap-1 text-xs text-amber-400 hover:text-amber-300"
+                  class="inline-flex items-center gap-1 text-xs text-[var(--warning-ink)] hover:text-[var(--warning-ink)]"
                   :title="`处理 ${collectionReviews.length} 条待确认合集成员`"
                   :aria-label="`处理 ${collectionReviews.length} 条待确认合集成员`"
                   @click="showCollectionReviews = true"
@@ -320,7 +351,7 @@
                   versionStatus === 'active' &&
                   selectedRecommendedVersionGroups.length
                 "
-                class="text-emerald-400"
+                class="text-[var(--positive-ink)]"
                 >，其中
                 {{
                   selectedRecommendedVersionGroups.length
@@ -331,7 +362,7 @@
             <div class="flex flex-wrap items-center gap-2">
               <button
                 v-if="versionStatus === 'active'"
-                class="inline-flex h-8 items-center border border-red-500/60 px-2.5 text-xs text-red-400 transition-colors hover:bg-red-500/10 disabled:cursor-not-allowed disabled:opacity-50"
+                class="inline-flex h-8 items-center rounded border border-[var(--error-ink)]/50 px-2.5 text-xs text-[var(--error-ink)] transition-colors hover:bg-[var(--error-ink)]/10 disabled:cursor-not-allowed disabled:opacity-50"
                 :disabled="
                   versionBatchBusy ||
                   !selectedRecommendedVersionGroups.length ||
@@ -402,9 +433,10 @@
           <!-- 错误信息 -->
           <div
             v-if="error"
-            class="mx-4 mb-4 p-3 rounded-lg bg-red-500/10 border border-red-500/30"
+            role="alert"
+            class="mx-4 mb-4 p-3 rounded-lg bg-[var(--error-ink)]/10 border border-[var(--error-ink)]/30"
           >
-            <div class="flex items-center text-red-400 text-sm">
+            <div class="flex items-center text-[var(--error-ink)] text-sm">
               <svg
                 class="w-4 h-4 mr-2 flex-shrink-0"
                 fill="none"
@@ -719,8 +751,8 @@
                   class="shrink-0 text-[10px]"
                   :class="
                     item.status === 'needs_review'
-                      ? 'text-amber-400'
-                      : 'text-emerald-400'
+                      ? 'text-[var(--warning-ink)]'
+                      : 'text-[var(--positive-ink)]'
                   "
                   >{{ item.memberCount }} 本 ·
                   {{

@@ -11,7 +11,7 @@
     >
       <div
         v-if="showToolbar"
-        class="fixed top-0 left-0 right-0 bg-linear-to-b from-black/80 via-black/60 to-transparent text-[var(--text-primary)] px-3 pb-3 pt-[calc(env(safe-area-inset-top,0px)+0.75rem)] sm:px-6 sm:py-4 z-[60]"
+        class="reader-chrome fixed top-0 left-0 right-0 bg-linear-to-b from-black/85 via-black/65 to-transparent text-[var(--reader-text)] px-3 pb-3 pt-[calc(env(safe-area-inset-top,0px)+0.75rem)] sm:px-6 sm:py-4 z-[60]"
         @click.stop
       >
         <div class="flex items-center justify-between max-w-6xl mx-auto">
@@ -21,13 +21,13 @@
             </h1>
             <p
               v-if="displaySubtitle"
-              class="h-4 mt-0.5 text-xs leading-4 text-[var(--text-tertiary)] truncate"
+              class="h-4 mt-0.5 text-xs leading-4 text-[var(--reader-text-muted)] truncate"
               :title="displaySubtitle"
             >
               {{ displaySubtitle }}
             </p>
             <div v-else class="h-4 mt-0.5" aria-hidden="true" />
-            <div class="mt-1 flex flex-wrap items-center gap-x-4 gap-y-0.5 text-sm leading-5 text-[var(--text-secondary)]">
+            <div class="mt-1 flex flex-wrap items-center gap-x-4 gap-y-0.5 text-sm leading-5 text-[var(--reader-text-secondary)] tabular-nums">
               <span>第 {{ currentPage }} 页 / 共 {{ totalPages }} 页</span>
               <span v-if="totalPages > 0">进度:
                 {{ ((currentPage / totalPages) * 100).toFixed(1) }}%</span>
@@ -37,34 +37,38 @@
               <span class="hidden sm:inline">{{ getDisplayModeLabel() }}</span>
             </div>
           </div>
-          <div v-if="collectionDetail && collectionDetail.members.length > 1" class="ml-3 flex shrink-0 items-center gap-1.5 rounded-lg border border-white/15 bg-black/25 p-1">
+          <div v-if="collectionDetail && collectionDetail.members.length > 1" class="ml-3 flex shrink-0 items-center gap-1.5 rounded-lg border border-white/15 bg-black/40 p-1">
             <button
-              class="collection-navigation-button inline-flex h-9 items-center gap-1.5 rounded-md px-2 text-xs font-medium text-white transition-colors hover:bg-white/15 disabled:cursor-not-allowed disabled:opacity-40"
+              type="button"
+              class="collection-navigation-button inline-flex h-9 items-center gap-1.5 rounded-md px-2 text-xs font-medium text-[var(--reader-text)] transition-colors hover:bg-white/15 disabled:cursor-not-allowed disabled:opacity-40"
               :disabled="!previousCollectionMember || isCollectionSwitching"
               :title="previousCollectionMember ? `上一册：${previousCollectionMember.archive.title}` : '已经是合集第一册'"
               :aria-label="previousCollectionMember ? `上一册：${previousCollectionMember.archive.title}` : '已经是合集第一册'"
               @click="previousCollectionMember && switchCollectionMember(previousCollectionMember.archive.id, 'previous')"
             >
               <svg class="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="m15 18-6-6 6-6" /></svg>
-              <svg class="h-4 w-4 text-[var(--accent)]" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20M6.5 2H20v15H6.5A2.5 2.5 0 0 0 4 19.5V4.5A2.5 2.5 0 0 1 6.5 2Z" /></svg>
+              <svg class="h-4 w-4 text-[var(--seal-on-dark)]" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20M6.5 2H20v15H6.5A2.5 2.5 0 0 0 4 19.5V4.5A2.5 2.5 0 0 1 6.5 2Z" /></svg>
               <span class="hidden sm:inline">上一册</span>
             </button>
-            <span class="min-w-9 text-center text-xs tabular-nums text-[var(--text-secondary)]">{{ collectionMemberIndex + 1 }} / {{ collectionDetail.members.length }}</span>
+            <span class="min-w-9 text-center text-xs tabular-nums text-[var(--reader-text-secondary)]">{{ collectionMemberIndex + 1 }} / {{ collectionDetail.members.length }}</span>
             <button
-              class="collection-navigation-button inline-flex h-9 items-center gap-1.5 rounded-md px-2 text-xs font-medium text-white transition-colors hover:bg-white/15 disabled:cursor-not-allowed disabled:opacity-40"
+              type="button"
+              class="collection-navigation-button inline-flex h-9 items-center gap-1.5 rounded-md px-2 text-xs font-medium text-[var(--reader-text)] transition-colors hover:bg-white/15 disabled:cursor-not-allowed disabled:opacity-40"
               :disabled="!nextCollectionMember || isCollectionSwitching"
               :title="nextCollectionMember ? `下一册：${nextCollectionMember.archive.title}` : '已经是合集最后一册'"
               :aria-label="nextCollectionMember ? `下一册：${nextCollectionMember.archive.title}` : '已经是合集最后一册'"
               @click="nextCollectionMember && switchCollectionMember(nextCollectionMember.archive.id, 'next')"
             >
               <span class="hidden sm:inline">下一册</span>
-              <svg class="h-4 w-4 text-[var(--accent)]" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20M6.5 2H20v15H6.5A2.5 2.5 0 0 0 4 19.5V4.5A2.5 2.5 0 0 1 6.5 2Z" /></svg>
+              <svg class="h-4 w-4 text-[var(--seal-on-dark)]" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20M6.5 2H20v15H6.5A2.5 2.5 0 0 0 4 19.5V4.5A2.5 2.5 0 0 1 6.5 2Z" /></svg>
               <svg class="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="m9 18 6-6-6-6" /></svg>
             </button>
           </div>
           <button
-            class="toolbar-button p-2 hover:bg-[var(--bg-tertiary)] rounded-lg transition-colors ml-4"
-            title="返回书库"
+            type="button"
+            class="toolbar-button flex h-10 w-10 items-center justify-center rounded-lg text-[var(--reader-text)] transition-colors ml-4"
+            aria-label="返回书库"
+            title="返回书库 (Esc)"
             @click="goBack"
           >
             <svg
@@ -96,8 +100,7 @@
       <div class="absolute inset-0">
         <!-- 左侧点击区域 -->
         <div
-          class="absolute left-0 top-0 h-full cursor-pointer z-10"
-          :style="{ width: `calc(50% - 60px)` }"
+          class="absolute left-0 top-0 h-full w-[35%] cursor-pointer z-10"
           @click="handleLeftClick"
           @mouseenter="showLeftHint"
           @mouseleave="hideNavHint"
@@ -108,15 +111,15 @@
               (pageDirection === 'ltr' && navHint === 'prev') ||
                 (pageDirection === 'rtl' && navHint === 'next')
             "
-            class="absolute left-4 top-1/2 transform -translate-y-1/2 bg-black bg-opacity-60 text-white px-3 py-2 rounded-lg text-sm"
+            class="absolute left-4 top-1/2 transform -translate-y-1/2 bg-black/70 text-[#f3ede2] px-3 py-2 rounded-lg text-sm border border-white/10"
           >
             {{ pageDirection === "ltr" ? "上一页" : "下一页" }}
           </div>
         </div>
 
-        <!-- 中间正方形点击区域（切换工具栏显示）-->
+        <!-- 中间垂直热区（切换工具栏显示，消除触控与点击死区）-->
         <div
-          class="absolute top-1/2 left-1/2 transform -translate-x-1/2 -translate-y-1/2 w-24 h-24 cursor-pointer z-20 flex items-center justify-center"
+          class="absolute inset-y-0 left-[35%] w-[30%] cursor-pointer z-20 flex items-center justify-center"
           @click="handleCenterClick"
           @mouseenter="showNavHint('toolbar')"
           @mouseleave="hideNavHint"
@@ -124,16 +127,15 @@
           <!-- 可见的提示区域 -->
           <div
             v-if="navHint === 'toolbar'"
-            class="absolute inset-0 bg-black/20 backdrop-blur-sm border-2 border-white/30 rounded-lg flex items-center justify-center"
+            class="h-24 w-24 bg-black/45 backdrop-blur-sm border border-white/25 rounded-xl flex items-center justify-center pointer-events-none"
           >
-            <div class="text-white text-xs font-medium">{{ showToolbar ? '隐藏' : '显示' }}工具栏</div>
+            <div class="text-[#f3ede2] text-xs font-medium">{{ showToolbar ? '隐藏' : '显示' }}工具栏</div>
           </div>
         </div>
 
         <!-- 右侧点击区域 -->
         <div
-          class="absolute right-0 top-0 h-full cursor-pointer z-10"
-          :style="{ width: `calc(50% - 60px)` }"
+          class="absolute right-0 top-0 h-full w-[35%] cursor-pointer z-10"
           @click="handleRightClick"
           @mouseenter="showRightHint"
           @mouseleave="hideNavHint"
@@ -144,7 +146,7 @@
               (pageDirection === 'ltr' && navHint === 'next') ||
                 (pageDirection === 'rtl' && navHint === 'prev')
             "
-            class="absolute right-4 top-1/2 transform -translate-y-1/2 bg-black bg-opacity-60 text-white px-3 py-2 rounded-lg text-sm"
+            class="absolute right-4 top-1/2 transform -translate-y-1/2 bg-black/70 text-[#f3ede2] px-3 py-2 rounded-lg text-sm border border-white/10"
           >
             {{ pageDirection === "ltr" ? "下一页" : "上一页" }}
           </div>
@@ -157,7 +159,8 @@
       >
         <div
           v-if="error"
-          class="text-red-400 text-xl"
+          role="alert"
+          class="text-[#f2a49a] text-base sm:text-lg"
         >
           加载失败: {{ error }}
         </div>
@@ -168,10 +171,10 @@
 
       <transition name="book-switch-notice">
         <div v-if="collectionSwitchNotice" class="pointer-events-none absolute inset-0 z-40 flex items-center justify-center bg-black/35 px-6 backdrop-blur-[1px]">
-          <div class="flex max-w-md items-center gap-3 rounded-lg border border-white/20 bg-black/70 px-4 py-3 text-white shadow-2xl">
-            <svg class="h-7 w-7 shrink-0 text-[var(--accent)]" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20M6.5 2H20v15H6.5A2.5 2.5 0 0 0 4 19.5V4.5A2.5 2.5 0 0 1 6.5 2Z" /></svg>
+          <div class="flex max-w-md items-center gap-3 rounded-lg border border-white/20 bg-black/80 px-4 py-3 text-[#f3ede2] shadow-2xl">
+            <svg class="h-7 w-7 shrink-0 text-[var(--seal-on-dark)]" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20M6.5 2H20v15H6.5A2.5 2.5 0 0 0 4 19.5V4.5A2.5 2.5 0 0 1 6.5 2Z" /></svg>
             <div class="min-w-0">
-              <p class="text-xs text-white/65">{{ collectionSwitchNotice.direction === 'next' ? '正在打开下一册' : '正在打开上一册' }}</p>
+              <p class="text-xs text-[#cfc5b6]">{{ collectionSwitchNotice.direction === 'next' ? '正在打开下一册' : '正在打开上一册' }}</p>
               <p class="mt-0.5 truncate text-sm font-medium">{{ collectionSwitchNotice.title }}</p>
             </div>
           </div>
@@ -299,20 +302,20 @@
     @search-nhentai="handleSearchNhentai"
   />
 
-  <!-- 始终显示的毛玻璃风格进度条 -->
+  <!-- 始终显示的进度条 -->
   <div
     :class="[
-      'fixed bottom-4 sm:bottom-6 left-1/2 transform -translate-x-1/2 z-[70] transition-[opacity,transform,translate] duration-200',
+      'reader-chrome fixed bottom-4 sm:bottom-6 left-1/2 transform -translate-x-1/2 z-[70] transition-[opacity,transform,translate] duration-200',
       showToolbar ? '-translate-y-[66px] sm:-translate-y-16' : 'translate-y-0',
     ]"
     style="width: clamp(220px, 72vw, 450px)"
   >
     <div
       :class="[
-        'border rounded-2xl px-3 sm:px-6 py-2 sm:py-3 shadow-2xl transition-[opacity,transform,translate,scale] duration-200',
+        'border rounded-2xl px-3 sm:px-6 py-2 sm:py-3 shadow-2xl transition-[opacity,transform,translate,scale,background-color,border-color] duration-200',
         showToolbar 
-          ? 'bg-black/60 backdrop-blur-md border-[var(--border)]'
-          : 'bg-black/10 border-white/10'
+          ? 'bg-black/75 backdrop-blur-md border-white/15'
+          : 'bg-black/25 border-white/10'
       ]"
       @mouseenter="handleProgressHoverStart"
       @mouseleave="handleProgressHoverEnd"
@@ -322,6 +325,7 @@
         <input
           v-model.number="progressValue"
           type="range"
+          aria-label="阅读进度"
           :min="1"
           :max="totalPages"
           :step="1"
@@ -346,14 +350,14 @@
           <div
             v-if="showProgressPreview && progressPreviewPage"
             :style="{ left: `${progressPreviewPosition}px` }"
-            class="absolute -top-32 transform -translate-x-1/2 z-[80] pointer-events-none"
+            class="absolute -top-44 transform -translate-x-1/2 z-[80] pointer-events-none"
           >
             <div
-              class="bg-black/90 backdrop-blur-md border border-[var(--border)] rounded-lg p-3 shadow-2xl"
+              class="bg-black/90 backdrop-blur-md border border-white/15 rounded-xl p-3 shadow-2xl"
             >
-              <div class="flex flex-col items-center space-y-3">
-                <!-- 缩略图容器 - 增大尺寸 -->
-                <div class="w-24 h-32 bg-[var(--bg-secondary)] rounded overflow-hidden">
+              <div class="flex flex-col items-center space-y-2">
+                <!-- 缩略图容器 -->
+                <div class="w-24 h-32 bg-[#211c16] rounded-md overflow-hidden">
                   <img
                     v-if="progressPreviewImage"
                     :src="progressPreviewImage"
@@ -363,15 +367,15 @@
                   >
                   <div
                     v-else
-                    class="w-full h-full flex items-center justify-center text-[var(--text-tertiary)] text-xs"
+                    class="w-full h-full flex items-center justify-center text-[#9f9484] text-xs"
                   >
                     第{{ progressPreviewPage }}页
                   </div>
                 </div>
                 <!-- 页码信息 -->
-                <div class="text-xs text-white text-center">
+                <div class="text-xs text-[#f3ede2] text-center tabular-nums">
                   <div>第 {{ progressPreviewPage }} 页</div>
-                  <div class="text-[var(--text-secondary)]">
+                  <div class="text-[#cfc5b6]">
                     {{ ((progressPreviewPage / totalPages) * 100).toFixed(1) }}%
                   </div>
                 </div>
@@ -383,7 +387,7 @@
     </div>
   </div>
 
-  <!-- 底部现代化工具栏 -->
+  <!-- 底部工具栏 -->
   <transition
     enter-active-class="transition-[opacity,transform,translate,scale] duration-200 ease-out"
     enter-from-class="opacity-0 translate-y-full"
@@ -394,7 +398,7 @@
   >
     <div
       v-if="showToolbar"
-      class="fixed bottom-0 left-0 right-0 bg-black/80 backdrop-blur-md border-t border-white/10 text-[var(--text-primary)] px-2 sm:px-6 pt-2 sm:pt-4 pb-[calc(env(safe-area-inset-bottom,0px)+0.5rem)] sm:pb-4 z-[60]"
+      class="reader-chrome fixed bottom-0 left-0 right-0 bg-black/85 backdrop-blur-md border-t border-white/12 text-[var(--reader-text)] px-2 sm:px-6 pt-2 sm:pt-4 pb-[calc(env(safe-area-inset-bottom,0px)+0.5rem)] sm:pb-4 z-[60]"
       @click.stop
     >
       <div class="flex items-center max-w-6xl mx-auto w-full gap-2 sm:gap-4">
@@ -404,8 +408,10 @@
           <template v-if="pageDirection === 'ltr'">
             <!-- 从左到右：上一页在左，下一页在右 -->
             <button
+              type="button"
               :disabled="currentPage <= 1"
-              class="toolbar-button flex h-11 w-11 items-center justify-center md:h-auto md:w-auto md:p-2 hover:bg-[var(--bg-tertiary)] disabled:opacity-50 disabled:cursor-not-allowed rounded-lg transition-colors shrink-0"
+              class="toolbar-button flex h-11 w-11 items-center justify-center md:h-auto md:w-auto md:p-2 disabled:opacity-45 disabled:cursor-not-allowed rounded-lg transition-colors shrink-0"
+              aria-label="上一页"
               title="上一页 (←)"
               @click="prevPage"
             >
@@ -424,8 +430,10 @@
               </svg>
             </button>
             <button
+              type="button"
               :disabled="currentPage >= totalPages"
-              class="toolbar-button flex h-11 w-11 items-center justify-center md:h-auto md:w-auto md:p-2 hover:bg-[var(--bg-tertiary)] disabled:opacity-50 disabled:cursor-not-allowed rounded-lg transition-colors shrink-0"
+              class="toolbar-button flex h-11 w-11 items-center justify-center md:h-auto md:w-auto md:p-2 disabled:opacity-45 disabled:cursor-not-allowed rounded-lg transition-colors shrink-0"
+              aria-label="下一页"
               title="下一页 (→)"
               @click="nextPage"
             >
@@ -448,8 +456,10 @@
           <template v-else>
             <!-- 从右到左：下一页在左，上一页在右 -->
             <button
+              type="button"
               :disabled="currentPage >= totalPages"
-              class="toolbar-button flex h-11 w-11 items-center justify-center md:h-auto md:w-auto md:p-2 hover:bg-[var(--bg-tertiary)] disabled:opacity-50 disabled:cursor-not-allowed rounded-lg transition-colors shrink-0"
+              class="toolbar-button flex h-11 w-11 items-center justify-center md:h-auto md:w-auto md:p-2 disabled:opacity-45 disabled:cursor-not-allowed rounded-lg transition-colors shrink-0"
+              aria-label="下一页"
               title="下一页 (←)"
               @click="nextPage"
             >
@@ -468,8 +478,10 @@
               </svg>
             </button>
             <button
+              type="button"
               :disabled="currentPage <= 1"
-              class="toolbar-button flex h-11 w-11 items-center justify-center md:h-auto md:w-auto md:p-2 hover:bg-[var(--bg-tertiary)] disabled:opacity-50 disabled:cursor-not-allowed rounded-lg transition-colors shrink-0"
+              class="toolbar-button flex h-11 w-11 items-center justify-center md:h-auto md:w-auto md:p-2 disabled:opacity-45 disabled:cursor-not-allowed rounded-lg transition-colors shrink-0"
+              aria-label="上一页"
               title="上一页 (→)"
               @click="prevPage"
             >
@@ -492,7 +504,7 @@
 
         <!-- 中间页面信息 -->
         <div class="flex-1 min-w-0 mx-1 sm:mx-8 text-center">
-          <div class="text-xs sm:text-sm text-[var(--text-secondary)] truncate tabular-nums">
+          <div class="text-xs sm:text-sm text-[var(--reader-text-secondary)] truncate tabular-nums">
             <span class="sm:hidden">{{ currentPage }}/{{ totalPages }}</span>
             <span class="hidden sm:inline">{{ currentPage }} / {{ totalPages }}</span>
             <span> · {{ ((currentPage / totalPages) * 100).toFixed(1) }}%</span>
@@ -500,12 +512,14 @@
         </div>
 
         <!-- 右侧工具按钮 -->
-        <button class="toolbar-button flex h-11 w-11 items-center justify-center rounded-lg transition-colors md:hidden" title="更多阅读操作" @click="showMobileReaderActions = true">
+        <button type="button" class="toolbar-button flex h-11 w-11 items-center justify-center rounded-lg transition-colors md:hidden" aria-label="更多阅读操作" title="更多阅读操作" @click="showMobileReaderActions = true">
           <svg class="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 6.75h.01M12 12h.01M12 17.25h.01" /></svg>
         </button>
         <div class="reader-toolbar-actions hidden md:flex items-center gap-1 sm:gap-3 shrink-0 max-w-[52vw] sm:max-w-none overflow-x-auto sm:overflow-visible">
           <button
-            class="toolbar-button p-1.5 sm:p-2 hover:bg-[var(--bg-tertiary)] rounded-lg transition-colors shrink-0"
+            type="button"
+            class="toolbar-button p-1.5 sm:p-2 rounded-lg transition-colors shrink-0"
+            :aria-label="`切换显示模式（当前：${getDisplayModeLabel()}）`"
             :title="`显示模式: ${getDisplayModeLabel()} (V)`"
             @click="switchImageDisplayMode"
           >
@@ -524,7 +538,9 @@
             </svg>
           </button>
           <button
-            class="toolbar-button p-1.5 sm:p-2 hover:bg-[var(--bg-tertiary)] rounded-lg transition-colors shrink-0"
+            type="button"
+            class="toolbar-button p-1.5 sm:p-2 rounded-lg transition-colors shrink-0"
+            :aria-label="`切换阅读模式（当前：${getReadingModeLabel()}）`"
             :title="`阅读模式: ${getReadingModeLabel()} (D)`"
             @click="switchReadingMode"
           >
@@ -558,7 +574,9 @@
             </svg>
           </button>
           <button
-            class="toolbar-button p-1.5 sm:p-2 hover:bg-[var(--bg-tertiary)] rounded-lg transition-colors shrink-0"
+            type="button"
+            class="toolbar-button p-1.5 sm:p-2 rounded-lg transition-colors shrink-0"
+            aria-label="显示详情"
             title="显示详情 (Space)"
             @click="showInfoPanelWithAutoHide"
           >
@@ -577,7 +595,9 @@
             </svg>
           </button>
           <button
-            class="toolbar-button p-1.5 sm:p-2 hover:bg-[var(--bg-tertiary)] rounded-lg transition-colors shrink-0"
+            type="button"
+            class="toolbar-button p-1.5 sm:p-2 rounded-lg transition-colors shrink-0"
+            aria-label="阅读设置"
             title="设置"
             @click="handleSettingsToggle"
           >
@@ -620,6 +640,7 @@
     @close="handleSettingsClose"
     @set-display-mode="handleSetDisplayMode"
     @set-reading-mode="handleSetReadingMode"
+    @set-page-direction="handleSetPageDirection"
     @switch-page-direction="switchPageDirection"
     @toggle-animation="handleToggleAnimation"
     @toggle-fullscreen="toggleFullscreen"
@@ -627,12 +648,12 @@
     @toggle-page-numbers="handleTogglePageNumbers"
   />
 
-  <div v-if="showMobileReaderActions" class="fixed inset-0 z-[95] md:hidden" @click.self="showMobileReaderActions = false">
-    <div class="absolute inset-x-2 bottom-[calc(env(safe-area-inset-bottom,0px)+0.5rem)] overflow-hidden rounded-xl border border-white/15 bg-black/95 shadow-2xl">
-      <div class="px-4 py-3 text-xs font-medium text-[var(--text-secondary)]">阅读操作</div>
-      <button class="flex h-12 w-full items-center px-4 text-left text-sm text-white hover:bg-white/10" @click="showMobileReaderActions = false; showInfoPanelWithAutoHide()">详细信息</button>
-      <button class="flex h-12 w-full items-center border-t border-white/10 px-4 text-left text-sm text-white hover:bg-white/10" @click="showMobileReaderActions = false; handleSettingsToggle()">阅读设置</button>
-      <button class="flex h-12 w-full items-center border-t border-white/10 px-4 text-left text-sm text-[var(--text-secondary)] hover:bg-white/10" @click="showMobileReaderActions = false">取消</button>
+  <div v-if="showMobileReaderActions" class="reader-chrome fixed inset-0 z-[95] md:hidden" @click.self="showMobileReaderActions = false">
+    <div role="dialog" aria-modal="true" aria-label="阅读操作" class="absolute inset-x-2 bottom-[calc(env(safe-area-inset-bottom,0px)+0.5rem)] overflow-hidden rounded-xl border border-white/15 bg-black/95 shadow-2xl">
+      <div class="px-4 py-3 text-xs font-medium text-[var(--reader-text-secondary)]">阅读操作</div>
+      <button type="button" class="flex h-12 w-full items-center px-4 text-left text-sm text-[var(--reader-text)] hover:bg-white/10" @click="showMobileReaderActions = false; showInfoPanelWithAutoHide()">详细信息</button>
+      <button type="button" class="flex h-12 w-full items-center border-t border-white/10 px-4 text-left text-sm text-[var(--reader-text)] hover:bg-white/10" @click="showMobileReaderActions = false; handleSettingsToggle()">阅读设置</button>
+      <button type="button" class="flex h-12 w-full items-center border-t border-white/10 px-4 text-left text-sm text-[var(--reader-text-secondary)] hover:bg-white/10" @click="showMobileReaderActions = false">取消</button>
     </div>
   </div>
 </template>
@@ -1791,7 +1812,11 @@ const handleProgressHover = (event: MouseEvent) => {
 
   const progressBar = event.currentTarget as HTMLInputElement;
   const rect = progressBar.getBoundingClientRect();
-  const x = event.clientX - rect.left;
+  const rawX = event.clientX - rect.left;
+  const previewHalfWidth = 64;
+  const minX = Math.min(previewHalfWidth, rect.width / 2);
+  const maxX = Math.max(minX, rect.width - previewHalfWidth);
+  const x = Math.min(Math.max(minX, rawX), maxX);
   // 直接使用 v-model 的 progressValue，保证预览与释放后的跳转使用同一变量。
   const previewPage = Math.max(
     1,
@@ -2092,6 +2117,10 @@ const getReadingModeLabel = () => {
   return readingMode.value === "single" ? "单页" : "双页";
 };
 
+const handleSetPageDirection = (direction: "ltr" | "rtl") => {
+  pageDirection.value = direction;
+};
+
 const switchPageDirection = () => {
   pageDirection.value = pageDirection.value === "ltr" ? "rtl" : "ltr";
 };
@@ -2177,7 +2206,11 @@ const handleKeydown = (event: KeyboardEvent) => {
       nextPage();
       break;
     case "Escape":
-      if (showInfoPanel.value) {
+      if (showMobileReaderActions.value) {
+        showMobileReaderActions.value = false;
+      } else if (showSettings.value) {
+        handleSettingsClose();
+      } else if (showInfoPanel.value) {
         hideInfoPanel();
       } else {
         goBack();
@@ -2485,7 +2518,7 @@ onUnmounted(() => {
 .slider::-webkit-slider-thumb {
   -webkit-appearance: none;
   appearance: none;
-  background: rgb(59, 130, 246);
+  background: var(--seal-on-dark);
   height: 16px;
   width: 16px;
   border-radius: 50%;
@@ -2494,7 +2527,7 @@ onUnmounted(() => {
 }
 
 .slider::-webkit-slider-thumb:hover {
-  background: rgb(37, 99, 235);
+  background: #f5a993;
   transform: scale(1.1);
 }
 
@@ -2506,7 +2539,7 @@ onUnmounted(() => {
 }
 
 .slider::-moz-range-thumb {
-  background: rgb(59, 130, 246);
+  background: var(--seal-on-dark);
   height: 16px;
   width: 16px;
   border-radius: 50%;
@@ -2516,7 +2549,7 @@ onUnmounted(() => {
 }
 
 .slider::-moz-range-thumb:hover {
-  background: rgb(37, 99, 235);
+  background: #f5a993;
   transform: scale(1.1);
 }
 
@@ -2537,7 +2570,7 @@ onUnmounted(() => {
 .slider-modern::-webkit-slider-thumb {
   -webkit-appearance: none;
   appearance: none;
-  background: rgb(59, 130, 246);
+  background: var(--seal-on-dark);
   height: 18px;
   width: 18px;
   border-radius: 50%;
@@ -2547,7 +2580,7 @@ onUnmounted(() => {
 }
 
 .slider-modern::-webkit-slider-thumb:hover {
-  background: rgb(37, 99, 235);
+  background: #f5a993;
   transform: scale(1.1);
 }
 
@@ -2559,7 +2592,7 @@ onUnmounted(() => {
 }
 
 .slider-modern::-moz-range-thumb {
-  background: rgb(59, 130, 246);
+  background: var(--seal-on-dark);
   height: 18px;
   width: 18px;
   border-radius: 50%;
@@ -2570,7 +2603,7 @@ onUnmounted(() => {
 }
 
 .slider-modern::-moz-range-thumb:hover {
-  background: rgb(37, 99, 235);
+  background: #f5a993;
   transform: scale(1.1);
 }
 
@@ -2661,11 +2694,6 @@ onUnmounted(() => {
 }
 
 .slider-glass::-moz-range-thumb:hover {
-  background: linear-gradient(
-    145deg,
-    rgba(37, 99, 235, 0.95),
-    rgba(29, 78, 216, 1)
-  );
   background: linear-gradient(135deg, #f3f4f6, #d1d5db);
   transform: scale(1.1);
   box-shadow:
@@ -2761,16 +2789,23 @@ onUnmounted(() => {
   opacity: 0;
 }
 
+.reader-chrome {
+  --reader-text: #f3ede2;
+  --reader-text-secondary: #cfc5b6;
+  --reader-text-muted: #9f9484;
+}
+
 /* 工具栏按钮特殊效果 */
 .toolbar-button {
   backdrop-filter: blur(8px);
-  border: 1px solid rgba(255, 255, 255, 0.1);
+  color: #f3ede2;
+  border: 1px solid rgba(243, 237, 226, 0.14);
   transition: background-color var(--motion-fast) var(--motion-ease), border-color var(--motion-fast) var(--motion-ease), scale var(--motion-fast) var(--motion-ease);
 }
 
 .toolbar-button:hover {
-  background: rgba(255, 255, 255, 0.15);
-  border-color: rgba(255, 255, 255, 0.2);
+  background: rgba(243, 237, 226, 0.14);
+  border-color: rgba(243, 237, 226, 0.24);
 }
 
 .reader-toolbar-actions {

@@ -14,11 +14,13 @@
           <button
             v-for="option in themeOptions"
             :key="option.value"
+            type="button"
+            :aria-pressed="theme === option.value"
             :class="[
-              'rounded-lg border-2 p-4 text-left transition-all',
+              'rounded-xl border-2 p-4 text-left transition-colors',
               theme === option.value
-                ? 'border-[var(--accent)] bg-[var(--accent)]/15'
-                : 'border-[var(--border)] bg-[var(--bg-tertiary)] hover:border-[var(--accent)]/30',
+                ? 'border-[var(--accent)] bg-[var(--bg-card)]'
+                : 'border-[var(--border)] bg-[var(--bg-tertiary)] hover:border-[var(--accent)]/40',
             ]"
             @click="emit('change-theme', option.value)"
           >
@@ -44,15 +46,19 @@
           </div>
         </div>
         <button
+          type="button"
+          role="switch"
+          :aria-checked="showCarousel"
+          :aria-label="t('appearance.randomPicks.title')"
           :class="[
-            'relative inline-flex h-6 w-11 items-center rounded-full transition-colors',
+            'relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors',
             showCarousel ? 'bg-[var(--accent)]' : 'bg-[var(--border)]',
           ]"
           @click="emit('toggle-carousel')"
         >
           <span
             :class="[
-              'inline-block h-4 w-4 transform rounded-full bg-white transition-transform',
+              'inline-block h-4 w-4 transform rounded-full bg-[var(--bg-card)] transition-transform',
               showCarousel ? 'translate-x-6' : 'translate-x-1',
             ]"
           />
@@ -72,7 +78,7 @@
         </div>
         <select
           :value="rowsPerPage"
-          class="w-20 rounded-lg border border-[var(--border)] bg-[var(--bg-card)] px-3 py-2 text-sm text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
+          class="w-20 rounded-lg border border-[var(--border)] bg-[var(--bg-card)] px-3 py-2 text-sm tabular-nums text-[var(--text-primary)] focus:border-[var(--accent)] focus-visible:ring-2 focus-visible:ring-[var(--accent)]/40"
           @change="
             emit(
               'change-rows',

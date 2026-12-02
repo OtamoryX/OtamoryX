@@ -1,22 +1,21 @@
 <template>
-  <span
+  <button
+    v-if="removable"
+    type="button"
     :class="[
-      'inline-flex items-center px-3 py-1.5 rounded-lg text-sm transition-colors',
+      'group inline-flex items-center px-2.5 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer',
       colorClasses,
-      removable && 'group cursor-pointer hover:bg-opacity-80',
     ]"
+    :aria-label="`移除标签 ${displayText}`"
     @click="handleClick"
   >
-    <!-- 标签内容 -->
-    <span class="mr-2 truncate">{{ displayText }}</span>
-
-    <!-- 删除按钮 -->
+    <span class="mr-1.5 truncate">{{ displayText }}</span>
     <svg
-      v-if="removable"
-      class="w-3 h-3 opacity-0 group-hover:opacity-100 transition-opacity shrink-0"
+      class="w-3 h-3 opacity-60 group-hover:opacity-100 transition-opacity shrink-0"
       fill="none"
       stroke="currentColor"
       viewBox="0 0 24 24"
+      aria-hidden="true"
     >
       <path
         stroke-linecap="round"
@@ -25,6 +24,16 @@
         d="M6 18L18 6M6 6l12 12"
       />
     </svg>
+  </button>
+  <span
+    v-else
+    :class="[
+      'inline-flex items-center px-2.5 py-1 rounded-md text-xs font-medium transition-colors',
+      colorClasses,
+    ]"
+    @click="handleClick"
+  >
+    <span class="truncate">{{ displayText }}</span>
   </span>
 </template>
 
@@ -56,15 +65,15 @@ const displayText = computed(() => tagDisplayText(props.tag, props.showNamespace
 const colorClasses = computed(() => {
   const colorMap = {
     default:
-      "bg-[var(--bg-tertiary)] border border-[var(--border)] hover:bg-[var(--bg-tertiary)] text-[var(--text-primary)]",
-    blue: "bg-blue-500/20 backdrop-blur-md border border-blue-400/30 hover:bg-blue-500/30 text-blue-200",
+      "bg-[var(--bg-tertiary)] border border-[var(--border)] hover:border-[var(--accent)] text-[var(--text-primary)]",
+    blue: "bg-[var(--accent)]/12 border border-[var(--accent)]/30 hover:bg-[var(--accent)]/18 text-[var(--accent-ink)]",
     green:
-      "bg-green-500/20 backdrop-blur-md border border-green-400/30 hover:bg-green-500/30 text-green-200",
+      "bg-[var(--positive-ink)]/12 border border-[var(--positive-ink)]/30 hover:bg-[var(--positive-ink)]/18 text-[var(--positive-ink)]",
     purple:
-      "bg-purple-500/20 backdrop-blur-md border border-purple-400/30 hover:bg-purple-500/30 text-purple-200",
-    red: "bg-red-500/20 backdrop-blur-md border border-red-400/30 hover:bg-red-500/30 text-red-200",
+      "bg-[var(--bg-tertiary)] border border-[var(--border)] hover:border-[var(--accent)] text-[var(--text-primary)]",
+    red: "bg-[var(--error-ink)]/12 border border-[var(--error-ink)]/30 hover:bg-[var(--error-ink)]/18 text-[var(--error-ink)]",
     yellow:
-      "bg-yellow-500/20 backdrop-blur-md border border-yellow-400/30 hover:bg-yellow-500/30 text-yellow-200",
+      "bg-[var(--warning-ink)]/12 border border-[var(--warning-ink)]/30 hover:bg-[var(--warning-ink)]/18 text-[var(--warning-ink)]",
   };
   return colorMap[props.color];
 });

@@ -71,7 +71,7 @@
           <div
             v-for="i in 8"
             :key="'skeleton-' + i"
-            class="carousel-item h-[245px] rounded bg-[var(--bg-tertiary)] animate-pulse"
+            class="carousel-item h-[300px] rounded-[14px] border border-[var(--border)] bg-[var(--bg-tertiary)]/55"
           />
         </template>
 

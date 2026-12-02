@@ -1,7 +1,7 @@
 <template>
   <div
     :class="[
-      'glass-card relative overflow-hidden transition-all duration-200',
+      'glass-card relative overflow-hidden transition-colors duration-200',
       'bg-[var(--bg-card)] border border-[var(--border)]',
       sizeClasses,
       radiusClasses,

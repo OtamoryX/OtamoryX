@@ -20,7 +20,7 @@
                 v-model="tagInput"
                 type="text"
                 placeholder="输入标签筛选..."
-                class="w-full px-3 py-1.5 text-sm bg-[var(--bg-tertiary)] border border-[var(--border)] rounded text-[var(--text-primary)] placeholder-[var(--text-tertiary)] focus:outline-none focus:border-[var(--accent)] transition-colors"
+                class="w-full px-3 py-1.5 text-sm bg-[var(--bg-tertiary)] border border-[var(--border)] rounded text-[var(--text-primary)] placeholder-[var(--text-tertiary)] focus:border-[var(--accent)] focus-visible:ring-2 focus-visible:ring-[var(--accent)]/35 transition-colors"
                 @focus="showTagDropdown = true"
                 @blur="handleTagBlur"
                 @input="tagInput = ($event.target as HTMLInputElement).value"
@@ -49,7 +49,7 @@
                 class="inline-flex items-center px-2 py-0.5 rounded text-xs bg-[var(--accent)]/20 text-[var(--accent-ink)] border border-[var(--accent)]/30"
               >
                 {{ tag }}
-                <button class="ml-1 hover:text-[var(--text-primary)]" @click="removeTag(tag)">×</button>
+                <button type="button" :aria-label="`移除标签 ${tag}`" class="ml-1 hover:text-[var(--text-primary)]" @click="removeTag(tag)">×</button>
               </span>
             </div>
             <div
@@ -69,7 +69,7 @@
                 type="number"
                 min="0"
                 placeholder="最少"
-                class="w-full px-3 py-1.5 text-sm bg-[var(--bg-tertiary)] border border-[var(--border)] rounded text-[var(--text-primary)] placeholder-[var(--text-tertiary)] focus:outline-none focus:border-[var(--accent)] transition-colors"
+                class="w-full px-3 py-1.5 text-sm bg-[var(--bg-tertiary)] border border-[var(--border)] rounded text-[var(--text-primary)] placeholder-[var(--text-tertiary)] focus:border-[var(--accent)] focus-visible:ring-2 focus-visible:ring-[var(--accent)]/35 transition-colors"
               />
               <span class="text-[var(--text-tertiary)] text-xs">~</span>
               <input
@@ -77,7 +77,7 @@
                 type="number"
                 min="0"
                 placeholder="最多"
-                class="w-full px-3 py-1.5 text-sm bg-[var(--bg-tertiary)] border border-[var(--border)] rounded text-[var(--text-primary)] placeholder-[var(--text-tertiary)] focus:outline-none focus:border-[var(--accent)] transition-colors"
+                class="w-full px-3 py-1.5 text-sm bg-[var(--bg-tertiary)] border border-[var(--border)] rounded text-[var(--text-primary)] placeholder-[var(--text-tertiary)] focus:border-[var(--accent)] focus-visible:ring-2 focus-visible:ring-[var(--accent)]/35 transition-colors"
               />
             </div>
           </div>
@@ -89,13 +89,13 @@
               <input
                 v-model="localFilters.createdAfter"
                 type="date"
-                class="w-full px-2 py-1.5 text-sm bg-[var(--bg-tertiary)] border border-[var(--border)] rounded text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)] transition-colors"
+                class="w-full px-2 py-1.5 text-sm bg-[var(--bg-tertiary)] border border-[var(--border)] rounded text-[var(--text-primary)] focus:border-[var(--accent)] focus-visible:ring-2 focus-visible:ring-[var(--accent)]/35 transition-colors"
               />
               <span class="text-[var(--text-tertiary)] text-xs">~</span>
               <input
                 v-model="localFilters.createdBefore"
                 type="date"
-                class="w-full px-2 py-1.5 text-sm bg-[var(--bg-tertiary)] border border-[var(--border)] rounded text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)] transition-colors"
+                class="w-full px-2 py-1.5 text-sm bg-[var(--bg-tertiary)] border border-[var(--border)] rounded text-[var(--text-primary)] focus:border-[var(--accent)] focus-visible:ring-2 focus-visible:ring-[var(--accent)]/35 transition-colors"
               />
             </div>
           </div>
@@ -104,9 +104,9 @@
           <div>
             <label class="block text-xs text-[var(--text-secondary)] mb-1">文件大小 (MB)</label>
             <div class="flex items-center gap-2">
-              <input v-model.number="localFilters.minFileSizeMb" type="number" min="0" placeholder="最小" class="w-full px-3 py-1.5 text-sm bg-[var(--bg-tertiary)] border border-[var(--border)] rounded text-[var(--text-primary)] placeholder-[var(--text-tertiary)] focus:outline-none focus:border-[var(--accent)] transition-colors" />
+              <input v-model.number="localFilters.minFileSizeMb" type="number" min="0" placeholder="最小" class="w-full px-3 py-1.5 text-sm bg-[var(--bg-tertiary)] border border-[var(--border)] rounded text-[var(--text-primary)] placeholder-[var(--text-tertiary)] focus:border-[var(--accent)] focus-visible:ring-2 focus-visible:ring-[var(--accent)]/35 transition-colors" />
               <span class="text-[var(--text-tertiary)] text-xs">~</span>
-              <input v-model.number="localFilters.maxFileSizeMb" type="number" min="0" placeholder="最大" class="w-full px-3 py-1.5 text-sm bg-[var(--bg-tertiary)] border border-[var(--border)] rounded text-[var(--text-primary)] placeholder-[var(--text-tertiary)] focus:outline-none focus:border-[var(--accent)] transition-colors" />
+              <input v-model.number="localFilters.maxFileSizeMb" type="number" min="0" placeholder="最大" class="w-full px-3 py-1.5 text-sm bg-[var(--bg-tertiary)] border border-[var(--border)] rounded text-[var(--text-primary)] placeholder-[var(--text-tertiary)] focus:border-[var(--accent)] focus-visible:ring-2 focus-visible:ring-[var(--accent)]/35 transition-colors" />
             </div>
           </div>
 
@@ -116,12 +116,14 @@
             <div class="flex items-center gap-2">
               <select
                 v-model="localFilters.sortBy"
-                class="flex-1 px-2 py-1.5 text-sm bg-[var(--bg-tertiary)] border border-[var(--border)] rounded text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)] transition-colors"
+                class="flex-1 px-2 py-1.5 text-sm bg-[var(--bg-tertiary)] border border-[var(--border)] rounded text-[var(--text-primary)] focus:border-[var(--accent)] focus-visible:ring-2 focus-visible:ring-[var(--accent)]/35 transition-colors"
               >
                 <option v-for="option in sortOptions" :key="option.value" :value="option.value">{{ option.label }}</option>
               </select>
               <button
+                type="button"
                 class="p-1.5 bg-[var(--bg-tertiary)] border border-[var(--border)] rounded text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:border-[var(--accent)] transition-colors"
+                :aria-label="localFilters.sortOrder === 'asc' ? '切换为降序' : '切换为升序'"
                 :title="localFilters.sortOrder === 'asc' ? '升序' : '降序'"
                 @click="toggleSortOrder"
               >

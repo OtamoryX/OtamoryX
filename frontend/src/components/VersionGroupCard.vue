@@ -1,6 +1,6 @@
 <template>
   <div
-    class="group-card overflow-hidden rounded border bg-[var(--bg-card)] transition-colors"
+    class="group-card relative overflow-hidden rounded-[14px] border bg-[var(--bg-card)] shadow-[var(--shadow-card)] cursor-pointer transition-[border-color,box-shadow] duration-200 hover:shadow-[var(--shadow-card-hover)]"
     :class="
       selected
         ? 'border-[var(--accent)]'
@@ -9,7 +9,7 @@
     @click="emit('open', group)"
   >
     <div
-      class="relative mx-1 mt-1 aspect-[2/3] overflow-hidden rounded-sm bg-[var(--bg-tertiary)]"
+      class="relative mx-2 mt-2 sm:mx-3 sm:mt-3 aspect-[2/3] overflow-hidden rounded-md bg-[var(--bg-tertiary)]"
     >
       <img
         v-if="coverUrl"
@@ -26,6 +26,7 @@
           fill="none"
           stroke="currentColor"
           viewBox="0 0 24 24"
+          aria-hidden="true"
         >
           <path
             stroke-linecap="round"
@@ -36,27 +37,34 @@
         </svg>
       </div>
       <label
-        class="absolute left-1 top-1 flex h-5 w-5 cursor-pointer items-center justify-center rounded-sm bg-black/45"
+        class="relative z-20 absolute left-1.5 top-1.5 flex h-6 w-6 cursor-pointer items-center justify-center rounded-md bg-black/55"
         @click.stop
       >
         <input
           :checked="selected"
           type="checkbox"
-          class="h-3.5 w-3.5 accent-[var(--accent)]"
-          aria-label="选择多版本组"
+          class="h-4 w-4 accent-[var(--accent)]"
+          :aria-label="`选择多版本组 ${group.displayTitle}`"
           @change="emit('toggle', group.id)"
         />
       </label>
     </div>
-    <div class="px-2 pb-2 pt-1.5">
+    <div class="px-2 pb-2 pt-2 sm:px-3 sm:pb-3">
       <h3
-        class="line-clamp-2 min-h-8 text-xs font-semibold leading-4 text-[var(--text-primary)] [overflow-wrap:anywhere]"
+        class="min-h-8 sm:min-h-10 text-xs sm:text-sm font-medium leading-4 sm:leading-5 text-[var(--text-primary)]"
         :title="group.displayTitle"
       >
-        {{ group.displayTitle }}
+        <button
+          type="button"
+          class="group-open w-full text-left line-clamp-2 [overflow-wrap:anywhere] focus-visible:outline-none"
+          :aria-label="`比较版本 ${group.displayTitle}`"
+          @click.stop="emit('open', group)"
+        >
+          {{ group.displayTitle }}
+        </button>
       </h3>
-      <div class="mt-1 flex items-center justify-between gap-1">
-        <span class="min-w-0 truncate text-[10px] text-[var(--text-tertiary)]">
+      <div class="mt-1 flex items-center justify-between gap-1 text-xs tabular-nums">
+        <span class="min-w-0 truncate text-[var(--text-tertiary)]">
           {{ group.unitLabel }} · {{ group.members.length }} 本<span
             v-if="group.matchedMemberCount < group.members.length"
           >
@@ -64,13 +72,13 @@
           >
         </span>
         <span
-          class="shrink-0 text-[10px]"
+          class="shrink-0"
           :class="
             group.recommendedArchiveId
-              ? 'text-emerald-400'
+              ? 'text-[var(--positive-ink)]'
               : group.status === 'keep_all'
                 ? 'text-[var(--text-secondary)]'
-                : 'text-amber-400'
+                : 'text-[var(--warning-ink)]'
           "
         >
           {{
@@ -111,5 +119,18 @@ onMounted(async () => {
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.group-open::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 10;
+}
+
+.group-card:has(.group-open:focus-visible) {
+  outline: 2px solid var(--accent-ink);
+  outline-offset: 3px;
 }
 </style>

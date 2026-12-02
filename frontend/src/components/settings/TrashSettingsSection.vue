@@ -35,7 +35,7 @@
       </div>
 
       <div v-if="trashQuery.isLoading.value" class="mt-6 divide-y divide-[var(--border)] border-y border-[var(--border)]">
-        <div v-for="index in 3" :key="index" class="h-28 animate-pulse bg-[var(--bg-tertiary)]/60" />
+        <div v-for="index in 3" :key="index" class="h-28 bg-[var(--bg-tertiary)]/55" />
       </div>
 
       <div v-else-if="trashQuery.isError.value" class="mt-6 border-y border-[var(--border)] py-5 text-sm text-[var(--text-secondary)]">
@@ -57,7 +57,7 @@
                 <span v-if="entry.operationId" class="rounded-full border border-sky-400/30 bg-sky-500/10 px-2 py-0.5 text-[11px] text-sky-300">
                   版本清理操作
                 </span>
-                <span v-if="entry.modelConfidence != null" class="rounded-full border border-violet-400/30 bg-violet-500/10 px-2 py-0.5 text-[11px] text-violet-300">
+                <span v-if="entry.modelConfidence != null" class="rounded-full border border-[var(--border)] bg-[var(--bg-tertiary)] px-2 py-0.5 text-[11px] text-[var(--text-secondary)]">
                   置信度 {{ confidenceLabel(entry) }}
                 </span>
               </div>
@@ -117,15 +117,15 @@
         </article>
       </div>
 
-      <p v-if="actionError" class="mt-4 text-sm text-red-400">{{ actionError }}</p>
+      <p v-if="actionError" role="alert" class="mt-4 text-sm text-[var(--error-ink)]">{{ actionError }}</p>
     </GlassCard>
 
     <BaseModal :show="Boolean(purgeTarget)" title="确认立即删除" width="md" @close="purgeTarget = null">
       <div class="space-y-4 text-sm text-[var(--text-secondary)]">
         <p>这会永久删除回收站中的文件，之后无法恢复。</p>
-        <p v-if="purgeTarget" class="rounded-lg border border-red-400/30 bg-red-500/10 p-3 text-red-200">
+        <p v-if="purgeTarget" class="rounded-lg border border-[var(--error-ink)]/30 bg-[var(--error-ink)]/10 p-3 text-[var(--error-ink)]">
           <span>{{ entryTitle(purgeTarget) }}</span>
-          <span v-if="entrySubtitle(purgeTarget)" class="mt-1 block text-xs text-red-100/80">{{ entrySubtitle(purgeTarget) }}</span>
+          <span v-if="entrySubtitle(purgeTarget)" class="mt-1 block text-xs opacity-85">{{ entrySubtitle(purgeTarget) }}</span>
           <span v-if="purgeTarget.operationId">及同一版本清理操作中的其他文件</span>
         </p>
         <div class="flex justify-end gap-2">
@@ -257,7 +257,7 @@ const sourceLabel = (entry: TrashEntry) => {
 };
 
 const sourceClass = (entry: TrashEntry) => sourceLabel(entry) === "自动删除"
-  ? "border-violet-400/30 bg-violet-500/10 text-violet-300"
+  ? "border-[var(--border)] bg-[var(--bg-tertiary)] text-[var(--text-secondary)]"
   : sourceLabel(entry) === "版本清理"
     ? "border-sky-400/30 bg-sky-500/10 text-sky-300"
     : "border-amber-400/30 bg-amber-500/10 text-amber-300";

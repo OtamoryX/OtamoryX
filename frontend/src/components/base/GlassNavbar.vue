@@ -1,7 +1,7 @@
 <template>
   <nav
     :class="[
-      'glass-navbar sticky top-0 z-50 transition-all duration-300',
+      'glass-navbar sticky top-0 z-50 transition-colors duration-300',
       'bg-white/10 backdrop-blur-md border-b border-white/20',
       'shadow-lg',
       fixed && 'fixed left-0 right-0',
@@ -76,10 +76,10 @@ class="flex-1 max-w-lg mx-8 hidden sm:block">
 
     <!-- 移动端菜单 -->
     <transition
-      enter-active-class="transition-all duration-300 ease-out"
+      enter-active-class="transition-[opacity,transform] duration-300 ease-out"
       enter-from-class="opacity-0 transform -translate-y-2"
       enter-to-class="opacity-100 transform translate-y-0"
-      leave-active-class="transition-all duration-200 ease-in"
+      leave-active-class="transition-[opacity,transform] duration-200 ease-in"
       leave-from-class="opacity-100 transform translate-y-0"
       leave-to-class="opacity-0 transform -translate-y-2"
     >

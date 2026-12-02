@@ -3,28 +3,30 @@
     :show="show"
     title="阅读设置"
     width="narrow"
+    :z-index="90"
     @close="$emit('close')"
   >
     <div class="space-y-6">
       <!-- 显示设置 -->
       <section class="space-y-4">
-        <h3 class="text-base font-medium text-[var(--accent)] flex items-center">
+        <h3 class="text-sm font-medium text-[var(--text-primary)] flex items-center">
           <svg
-            class="w-4 h-4 mr-2"
+            class="w-4 h-4 mr-2 text-[var(--text-secondary)]"
             fill="none"
             stroke="currentColor"
             viewBox="0 0 24 24"
+            aria-hidden="true"
           >
             <path
               stroke-linecap="round"
               stroke-linejoin="round"
-              stroke-width="2"
+              stroke-width="1.5"
               d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"
             />
             <path
               stroke-linecap="round"
               stroke-linejoin="round"
-              stroke-width="2"
+              stroke-width="1.5"
               d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z"
             />
           </svg>
@@ -38,11 +40,13 @@
             <button
               v-for="mode in displayModes"
               :key="mode.value"
+              type="button"
+              :aria-pressed="props.imageDisplayMode === mode.value"
               :class="[
-                'p-2 rounded-lg text-xs border transition-all',
+                'min-h-10 px-2 py-2 rounded-lg text-xs font-medium border transition-colors',
                 props.imageDisplayMode === mode.value
-                  ? 'bg-[var(--accent)] border-[var(--accent)] text-[var(--text-primary)]'
-                  : 'bg-[var(--bg-tertiary)] border-[var(--border)] text-[var(--text-secondary)] hover:bg-[var(--bg-tertiary)]',
+                  ? 'bg-[var(--accent)] border-[var(--accent)] text-white'
+                  : 'bg-[var(--bg-tertiary)] border-[var(--border)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]',
               ]"
               @click="$emit('set-display-mode', mode.value)"
             >
@@ -58,11 +62,13 @@
             <button
               v-for="mode in readingModes"
               :key="mode.value"
+              type="button"
+              :aria-pressed="props.readingMode === mode.value"
               :class="[
-                'p-3 rounded-lg text-sm border transition-all flex items-center justify-center',
+                'min-h-11 p-3 rounded-lg text-sm font-medium border transition-colors flex items-center justify-center',
                 props.readingMode === mode.value
-                  ? 'bg-[var(--accent)] border-[var(--accent)] text-[var(--text-primary)]'
-                  : 'bg-[var(--bg-tertiary)] border-[var(--border)] text-[var(--text-secondary)] hover:bg-[var(--bg-tertiary)]',
+                  ? 'bg-[var(--accent)] border-[var(--accent)] text-white'
+                  : 'bg-[var(--bg-tertiary)] border-[var(--border)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]',
               ]"
               @click="$emit('set-reading-mode', mode.value)"
             >
@@ -71,11 +77,12 @@
                 fill="none"
                 stroke="currentColor"
                 viewBox="0 0 24 24"
+                aria-hidden="true"
               >
                 <path
                   stroke-linecap="round"
                   stroke-linejoin="round"
-                  stroke-width="2"
+                  stroke-width="1.5"
                   :d="mode.icon"
                 />
               </svg>
@@ -91,24 +98,27 @@
             <button
               v-for="direction in pageDirections"
               :key="direction.value"
+              type="button"
+              :aria-pressed="props.pageDirection === direction.value"
               :class="[
-                'p-3 rounded-lg text-sm border transition-all flex items-center justify-center',
+                'min-h-11 p-3 rounded-lg text-sm font-medium border transition-colors flex items-center justify-center',
                 props.pageDirection === direction.value
-                  ? 'bg-purple-600 border-purple-400 text-white'
-                  : 'bg-[var(--bg-tertiary)] border-[var(--border)] text-[var(--text-secondary)] hover:bg-[var(--bg-tertiary)]',
+                  ? 'bg-[var(--accent)] border-[var(--accent)] text-white'
+                  : 'bg-[var(--bg-tertiary)] border-[var(--border)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]',
               ]"
-              @click="$emit('switch-page-direction')"
+              @click="$emit('set-page-direction', direction.value)"
             >
               <svg
                 class="w-4 h-4 mr-2"
                 fill="none"
                 stroke="currentColor"
                 viewBox="0 0 24 24"
+                aria-hidden="true"
               >
                 <path
                   stroke-linecap="round"
                   stroke-linejoin="round"
-                  stroke-width="2"
+                  stroke-width="1.5"
                   :d="direction.icon"
                 />
               </svg>
@@ -122,22 +132,26 @@
           <label class="text-sm text-[var(--text-secondary)]">显示选项</label>
           <div class="grid grid-cols-2 gap-2">
             <button
+              type="button"
+              :aria-pressed="props.pageAnimationEnabled"
               :class="[
-                'p-2 rounded-lg text-xs border transition-all',
+                'min-h-10 p-2 rounded-lg text-xs font-medium border transition-colors',
                 props.pageAnimationEnabled
-                  ? 'bg-green-600 border-green-400 text-white'
-                  : 'bg-[var(--bg-tertiary)] border-[var(--border)] text-[var(--text-secondary)] hover:bg-[var(--bg-tertiary)]',
+                  ? 'bg-[var(--accent)] border-[var(--accent)] text-white'
+                  : 'bg-[var(--bg-tertiary)] border-[var(--border)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]',
               ]"
               @click="$emit('toggle-animation')"
             >
               {{ props.pageAnimationEnabled ? "动画已开启" : "动画已关闭" }}
             </button>
             <button
+              type="button"
+              :aria-pressed="props.isFullscreen"
               :class="[
-                'p-2 rounded-lg text-xs border transition-all',
+                'min-h-10 p-2 rounded-lg text-xs font-medium border transition-colors',
                 props.isFullscreen
-                  ? 'bg-purple-600 border-purple-400 text-white'
-                  : 'bg-[var(--bg-tertiary)] border-[var(--border)] text-[var(--text-secondary)] hover:bg-[var(--bg-tertiary)]',
+                  ? 'bg-[var(--accent)] border-[var(--accent)] text-white'
+                  : 'bg-[var(--bg-tertiary)] border-[var(--border)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]',
               ]"
               @click="$emit('toggle-fullscreen')"
             >
@@ -149,17 +163,18 @@
 
       <!-- 界面设置 -->
       <section class="space-y-4">
-        <h3 class="text-base font-medium text-green-400 flex items-center">
+        <h3 class="text-sm font-medium text-[var(--text-primary)] flex items-center">
           <svg
-            class="w-4 h-4 mr-2"
+            class="w-4 h-4 mr-2 text-[var(--text-secondary)]"
             fill="none"
             stroke="currentColor"
             viewBox="0 0 24 24"
+            aria-hidden="true"
           >
             <path
               stroke-linecap="round"
               stroke-linejoin="round"
-              stroke-width="2"
+              stroke-width="1.5"
               d="M7 21a4 4 0 01-4-4V5a2 2 0 012-2h4a2 2 0 012 2v12a4 4 0 01-4 4zM21 5a2 2 0 00-2-2h-4a2 2 0 00-2 2v12a4 4 0 004 4h4a2 2 0 002-2V5z"
             />
           </svg>
@@ -172,49 +187,50 @@
             <input
               :checked="props.autoHideUI"
               type="checkbox"
-              class="mr-3 rounded cursor-pointer"
+              class="mr-3 h-4 w-4 rounded accent-[var(--accent)] cursor-pointer"
               @change="handleAutoHideChange"
             />
-            <span class="text-sm">自动隐藏工具栏</span>
+            <span class="text-sm text-[var(--text-primary)]">自动隐藏工具栏</span>
           </label>
           <label class="flex items-center cursor-pointer">
             <input
               :checked="props.showPageNumbers"
               type="checkbox"
-              class="mr-3 rounded cursor-pointer"
+              class="mr-3 h-4 w-4 rounded accent-[var(--accent)] cursor-pointer"
               @change="$emit('toggle-page-numbers')"
             />
-            <span class="text-sm">显示页码信息</span>
+            <span class="text-sm text-[var(--text-primary)]">显示页码信息</span>
           </label>
         </div>
       </section>
 
       <!-- 快捷键说明 -->
-      <section class="space-y-4">
-        <h3 class="text-base font-medium text-yellow-400 flex items-center">
+      <section class="space-y-3">
+        <h3 class="text-sm font-medium text-[var(--text-primary)] flex items-center">
           <svg
-            class="w-4 h-4 mr-2"
+            class="w-4 h-4 mr-2 text-[var(--text-secondary)]"
             fill="none"
             stroke="currentColor"
             viewBox="0 0 24 24"
+            aria-hidden="true"
           >
             <path
               stroke-linecap="round"
               stroke-linejoin="round"
-              stroke-width="2"
+              stroke-width="1.5"
               d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"
             />
           </svg>
           快捷键
         </h3>
-        <div class="text-xs text-[var(--text-tertiary)] space-y-1">
+        <div class="text-xs text-[var(--text-secondary)] space-y-2">
           <div
             v-for="shortcut in shortcuts"
             :key="shortcut.key"
-            class="flex justify-between"
+            class="flex items-center justify-between gap-3"
           >
-            <span>{{ shortcut.key }}</span>
-            <span>{{ shortcut.description }}</span>
+            <kbd class="rounded border border-[var(--border)] bg-[var(--bg-tertiary)] px-1.5 py-0.5 font-mono text-[11px] text-[var(--text-primary)]">{{ shortcut.key }}</kbd>
+            <span class="text-[var(--text-secondary)]">{{ shortcut.description }}</span>
           </div>
         </div>
       </section>
@@ -246,6 +262,7 @@ const emit = defineEmits<{
   close: [];
   "set-display-mode": [mode: ImageDisplayMode];
   "set-reading-mode": [mode: ReadingMode];
+  "set-page-direction": [direction: PageDirection];
   "switch-page-direction": [];
   "toggle-animation": [];
   "toggle-fullscreen": [];

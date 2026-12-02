@@ -22,7 +22,7 @@
           class="rounded-full border px-3 py-1 text-xs transition-colors"
           :class="
             activeTypeFilter === option.value
-              ? 'border-[var(--accent)] bg-[var(--accent)]/15 text-[var(--accent)]'
+              ? 'border-[var(--accent)] bg-[var(--accent)]/15 text-[var(--accent-ink)]'
               : 'border-[var(--border)] bg-[var(--bg-tertiary)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
           "
           @click="activeTypeFilter = option.value"

@@ -13,7 +13,7 @@
 
       <div class="relative z-10 border-b border-[var(--border)] bg-[var(--bg-secondary)] px-5 py-4">
         <div class="flex items-center gap-2 text-sm text-[var(--text-primary)]">
-          <svg class="h-4 w-4 text-[var(--accent)]" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <svg class="h-4 w-4 text-[var(--accent-ink)]" fill="none" stroke="currentColor" viewBox="0 0 24 24">
             <path
               stroke-linecap="round"
               stroke-linejoin="round"
@@ -34,23 +34,24 @@
           <span class="ml-2 text-[var(--text-primary)]">加载中...</span>
         </div>
 
-        <div v-else-if="error" class="py-8 text-center">
-          <div class="mb-2 text-red-400">
-            <svg class="mx-auto h-12 w-12" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+        <div v-else-if="error" role="alert" class="py-8 text-center">
+          <div class="mb-2 text-[var(--error-ink)]">
+            <svg class="mx-auto h-12 w-12" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
               <path
                 stroke-linecap="round"
                 stroke-linejoin="round"
-                stroke-width="2"
+                stroke-width="1.5"
                 d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-2.5L13.732 4c-.77-.833-1.964-.833-2.732 0L4.082 15.5c-.77.833.192 2.5 1.732 2.5z"
               />
             </svg>
           </div>
-          <p class="font-medium text-red-400">加载失败</p>
+          <p class="font-medium text-[var(--error-ink)]">加载失败</p>
           <p class="mt-1 text-sm text-[var(--text-secondary)]">
             {{ error }}
           </p>
           <button
-            class="mt-3 rounded-lg bg-[var(--accent)] px-4 py-2 text-white transition-all duration-200 hover:bg-[var(--accent-hover)]"
+            type="button"
+            class="mt-3 rounded-lg bg-[var(--accent)] px-4 py-2 text-white transition-colors duration-200 hover:bg-[var(--accent-hover)]"
             @click="refreshDirectory"
           >
             重试
@@ -60,22 +61,24 @@
         <div v-else class="space-y-1">
           <button
             v-if="parentPath"
-            class="group w-full rounded-lg border border-transparent p-3 text-left transition-all duration-200 hover:border-[var(--border)] hover:bg-[var(--bg-tertiary)]"
+            type="button"
+            class="group w-full rounded-lg border border-transparent p-3 text-left transition-colors duration-200 hover:border-[var(--border)] hover:bg-[var(--bg-tertiary)]"
             @click="navigateToParent"
           >
             <div class="flex items-center">
-              <svg class="mr-3 h-5 w-5 text-[var(--text-secondary)] group-hover:text-[var(--accent)]" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <svg class="mr-3 h-5 w-5 text-[var(--text-secondary)] group-hover:text-[var(--accent-ink)]" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                 <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M11 19l-7-7 7-7m8 14l-7-7 7-7" />
               </svg>
-              <span class="font-medium text-[var(--text-primary)] group-hover:text-[var(--accent)]">..</span>
+              <span class="font-medium text-[var(--text-primary)] group-hover:text-[var(--accent-ink)]">..</span>
               <span class="ml-2 text-[var(--text-secondary)]">(返回上级)</span>
             </div>
           </button>
 
           <div v-for="directory in directories" :key="directory.path" class="directory-item">
             <button
+              type="button"
               :disabled="!directory.is_accessible"
-              class="w-full rounded-lg border p-3 text-left transition-all duration-200"
+              class="w-full rounded-lg border p-3 text-left transition-colors duration-200"
               :class="{
                 'cursor-pointer border-transparent hover:border-[var(--border)] hover:bg-[var(--bg-tertiary)]': directory.is_accessible,
                 'cursor-not-allowed border-[var(--border)] opacity-50': !directory.is_accessible,
@@ -87,7 +90,7 @@
                 <svg
                   class="mr-3 h-5 w-5"
                   :class="{
-                    'text-[var(--accent)]': directory.is_accessible,
+                    'text-[var(--accent-ink)]': directory.is_accessible,
                     'text-[var(--text-tertiary)]': !directory.is_accessible,
                   }"
                   fill="none"
@@ -141,14 +144,16 @@
         </div>
         <div class="flex shrink-0 space-x-2">
           <button
-            class="rounded-lg px-4 py-2 text-[var(--text-primary)] transition-all duration-200 hover:bg-[var(--bg-tertiary)]"
+            type="button"
+            class="rounded-lg px-4 py-2 text-[var(--text-primary)] transition-colors duration-200 hover:bg-[var(--bg-tertiary)]"
             @click="closeModal"
           >
             取消
           </button>
           <button
+            type="button"
             :disabled="!currentPath"
-            class="rounded-lg bg-[var(--accent)] px-4 py-2 text-white transition-all duration-200 hover:bg-[var(--accent-hover)] disabled:cursor-not-allowed disabled:opacity-50"
+            class="rounded-lg bg-[var(--accent)] px-4 py-2 text-white transition-colors duration-200 hover:bg-[var(--accent-hover)] disabled:cursor-not-allowed disabled:opacity-50"
             @click="selectCurrentPath"
           >
             选择当前目录

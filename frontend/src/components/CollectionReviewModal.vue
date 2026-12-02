@@ -6,7 +6,7 @@
         <div class="flex items-start justify-between gap-3">
           <div>
             <h3 class="text-sm font-semibold text-[var(--text-primary)] break-words">{{ review.collection.displayTitle }}</h3>
-            <p class="mt-1 text-[11px] text-amber-400">{{ review.reason }}</p>
+            <p class="mt-1 text-[11px] text-[var(--warning-ink)]">{{ review.reason }}</p>
           </div>
           <span class="shrink-0 text-[10px] text-[var(--text-tertiary)]">{{ review.collection.memberCount }} 个已有文件</span>
         </div>
@@ -19,7 +19,7 @@
               <div class="min-w-0">
                 <p class="text-xs text-[var(--text-primary)] break-words">{{ review.archive.title }}</p>
                 <p class="mt-1 text-[10px] text-[var(--text-tertiary)]">{{ review.archive.pageCount }} 页 · {{ formatSize(review.archive.fileSize) }}</p>
-                <button class="mt-1.5 text-[11px] text-[var(--accent)] hover:underline" @click="emit('openReader', review.archive.id)">查看内容</button>
+                <button class="mt-1.5 text-[11px] text-[var(--accent-ink)] hover:underline" @click="emit('openReader', review.archive.id)">查看内容</button>
               </div>
             </div>
           </section>
@@ -33,7 +33,7 @@
                   <p class="truncate text-[11px] text-[var(--text-secondary)]">{{ member.archive.title }}</p>
                   <p class="text-[10px] text-[var(--text-tertiary)]">{{ memberLabel(member) }} · {{ member.archive.pageCount }} 页</p>
                 </div>
-                <button class="shrink-0 text-[10px] text-[var(--accent)] hover:underline" @click="emit('openReader', member.archive.id)">查看</button>
+                <button class="shrink-0 text-[10px] text-[var(--accent-ink)] hover:underline" @click="emit('openReader', member.archive.id)">查看</button>
               </div>
             </div>
             <p v-else class="mt-2 text-[11px] text-[var(--text-tertiary)]">正在加载已有内容...</p>

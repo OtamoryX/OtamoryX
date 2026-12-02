@@ -5,33 +5,33 @@
       <p class="mt-1 text-sm text-[var(--text-secondary)]">用于执行清理类和批量删除类维护任务。</p>
     </GlassCard>
 
-    <GlassCard size="md" radius="lg" class="border-red-400/30 bg-red-500/5">
+    <GlassCard size="md" radius="lg" class="border-[var(--error-ink)]/30 bg-[var(--error-ink)]/5">
       <div class="mb-3 flex items-center justify-between">
-        <h3 class="text-base font-medium text-red-500">Danger Zone</h3>
-        <span class="text-xs text-red-400">不可撤销</span>
+        <h3 class="text-base font-medium text-[var(--error-ink)]">Danger Zone</h3>
+        <span class="text-xs text-[var(--error-ink)]">不可撤销</span>
       </div>
 
       <div class="grid grid-cols-1 gap-4 lg:grid-cols-3">
-        <div class="rounded-lg border border-red-400/25 bg-[var(--bg-tertiary)] p-4">
+        <div class="rounded-lg border border-[var(--error-ink)]/25 bg-[var(--bg-tertiary)] p-4">
           <div class="mb-2 text-sm font-medium text-[var(--text-primary)]">按 ID 批量删除</div>
           <p class="mb-3 text-xs text-[var(--text-secondary)]">输入逗号分隔 ID，留空表示删除全部（高风险）。</p>
           <input
             v-model="batchDeleteForm.archiveIds"
             type="text"
             placeholder="1,2,3"
-            class="mb-3 w-full rounded-lg border border-[var(--border)] bg-[var(--bg-card)] px-3 py-2 text-sm text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-red-400"
+            class="mb-3 w-full rounded-lg border border-[var(--border)] bg-[var(--bg-card)] px-3 py-2 text-sm text-[var(--text-primary)] focus:border-[var(--error-ink)] focus-visible:ring-2 focus-visible:ring-[var(--error-ink)]/40"
           />
           <GlassButton :disabled="batchOperationLoading" variant="danger" size="sm" full-width @click="emit('delete-archives')">
             {{ batchOperationLoading ? "处理中..." : "批量删除漫画" }}
           </GlassButton>
         </div>
 
-        <div class="rounded-lg border border-red-400/25 bg-[var(--bg-tertiary)] p-4">
+        <div class="rounded-lg border border-[var(--error-ink)]/25 bg-[var(--bg-tertiary)] p-4">
           <div class="mb-2 text-sm font-medium text-[var(--text-primary)]">按分类删除</div>
           <p class="mb-3 text-xs text-[var(--text-secondary)]">删除指定分类下的所有漫画。</p>
           <select
             v-model="batchDeleteForm.categoryId"
-            class="mb-3 w-full rounded-lg border border-[var(--border)] bg-[var(--bg-card)] px-3 py-2 text-sm text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-red-400"
+            class="mb-3 w-full rounded-lg border border-[var(--border)] bg-[var(--bg-card)] px-3 py-2 text-sm text-[var(--text-primary)] focus:border-[var(--error-ink)] focus-visible:ring-2 focus-visible:ring-[var(--error-ink)]/40"
           >
             <option value="">选择分类</option>
             <option v-for="category in categories" :key="category.id" :value="category.id">
@@ -49,12 +49,12 @@
           </GlassButton>
         </div>
 
-        <div class="rounded-lg border border-red-400/25 bg-[var(--bg-tertiary)] p-4">
+        <div class="rounded-lg border border-[var(--error-ink)]/25 bg-[var(--bg-tertiary)] p-4">
           <div class="mb-2 text-sm font-medium text-[var(--text-primary)]">按标签删除</div>
           <p class="mb-3 text-xs text-[var(--text-secondary)]">删除指定标签下的所有漫画。</p>
           <select
             v-model="batchDeleteForm.tagId"
-            class="mb-3 w-full rounded-lg border border-[var(--border)] bg-[var(--bg-card)] px-3 py-2 text-sm text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-red-400"
+            class="mb-3 w-full rounded-lg border border-[var(--border)] bg-[var(--bg-card)] px-3 py-2 text-sm text-[var(--text-primary)] focus:border-[var(--error-ink)] focus-visible:ring-2 focus-visible:ring-[var(--error-ink)]/40"
           >
             <option value="">选择标签</option>
             <option v-for="tag in tags" :key="tag.id" :value="tag.id">{{ tagDisplayText(tag) }}</option>

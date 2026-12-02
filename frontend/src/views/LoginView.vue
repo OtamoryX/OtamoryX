@@ -1,7 +1,7 @@
 <template>
   <div class="min-h-screen w-full flex items-center justify-center bg-[var(--bg-secondary)] py-12 px-4">
     <!-- 登录卡片 -->
-    <div class="w-full max-w-sm bg-[var(--bg-card)] border border-[var(--border)] rounded-xl shadow-sm p-8">
+    <div class="w-full max-w-sm bg-[var(--bg-card)] border border-[var(--border)] rounded-[14px] shadow-[var(--shadow-card)] p-8">
       <!-- Logo + 标题 -->
       <div class="text-center mb-8">
         <div class="flex justify-center mb-4">
@@ -22,26 +22,26 @@
       <!-- 初始化表单 -->
       <form v-else-if="isInitializing" class="space-y-4" @submit.prevent="handleInitialize">
         <div>
-          <label class="block text-sm text-[var(--text-secondary)] mb-1.5">管理员用户名 <span class="text-[var(--error-ink)]">*</span></label>
-          <input v-model="initForm.username" type="text" required placeholder="设置用户名"
-            class="w-full px-3 py-2.5 bg-[var(--bg-primary)] border border-[var(--border)] rounded text-[var(--text-primary)] placeholder-[var(--text-tertiary)]
-                   focus:outline-none focus:border-[var(--accent)] focus:ring-1 focus:ring-[var(--accent)]/30 transition-colors" />
+          <label for="init-username" class="block text-sm text-[var(--text-secondary)] mb-1.5">管理员用户名 <span class="text-[var(--error-ink)]">*</span></label>
+          <input id="init-username" v-model="initForm.username" type="text" required placeholder="设置用户名" :aria-describedby="error ? 'login-error' : undefined"
+            class="w-full px-3 py-2.5 bg-[var(--bg-primary)] border border-[var(--border)] rounded-lg text-[var(--text-primary)] placeholder-[var(--text-tertiary)]
+                   focus:border-[var(--accent)] focus-visible:ring-2 focus-visible:ring-[var(--accent)]/35 transition-colors" />
         </div>
         <div>
-          <label class="block text-sm text-[var(--text-secondary)] mb-1.5">邮箱 <span class="text-[var(--text-tertiary)] text-xs">（可选）</span></label>
-          <input v-model="initForm.email" type="email" placeholder="邮箱地址"
-            class="w-full px-3 py-2.5 bg-[var(--bg-primary)] border border-[var(--border)] rounded text-[var(--text-primary)] placeholder-[var(--text-tertiary)]
-                   focus:outline-none focus:border-[var(--accent)] focus:ring-1 focus:ring-[var(--accent)]/30 transition-colors" />
+          <label for="init-email" class="block text-sm text-[var(--text-secondary)] mb-1.5">邮箱 <span class="text-[var(--text-tertiary)] text-xs">（可选）</span></label>
+          <input id="init-email" v-model="initForm.email" type="email" placeholder="邮箱地址" :aria-describedby="error ? 'login-error' : undefined"
+            class="w-full px-3 py-2.5 bg-[var(--bg-primary)] border border-[var(--border)] rounded-lg text-[var(--text-primary)] placeholder-[var(--text-tertiary)]
+                   focus:border-[var(--accent)] focus-visible:ring-2 focus-visible:ring-[var(--accent)]/35 transition-colors" />
         </div>
         <div>
-          <label class="block text-sm text-[var(--text-secondary)] mb-1.5">密码 <span class="text-[var(--error-ink)]">*</span></label>
-          <input v-model="initForm.password" type="password" required placeholder="设置密码"
-            class="w-full px-3 py-2.5 bg-[var(--bg-primary)] border border-[var(--border)] rounded text-[var(--text-primary)] placeholder-[var(--text-tertiary)]
-                   focus:outline-none focus:border-[var(--accent)] focus:ring-1 focus:ring-[var(--accent)]/30 transition-colors" />
+          <label for="init-password" class="block text-sm text-[var(--text-secondary)] mb-1.5">密码 <span class="text-[var(--error-ink)]">*</span></label>
+          <input id="init-password" v-model="initForm.password" type="password" required placeholder="设置密码" :aria-describedby="error ? 'login-error' : undefined"
+            class="w-full px-3 py-2.5 bg-[var(--bg-primary)] border border-[var(--border)] rounded-lg text-[var(--text-primary)] placeholder-[var(--text-tertiary)]
+                   focus:border-[var(--accent)] focus-visible:ring-2 focus-visible:ring-[var(--accent)]/35 transition-colors" />
         </div>
 
         <button type="submit" :disabled="initLoading" :aria-busy="initLoading || undefined"
-          class="w-full mt-2 py-2.5 bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white font-medium rounded transition-colors disabled:opacity-50">
+          class="w-full mt-2 py-2.5 bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white font-medium rounded-lg transition-colors disabled:opacity-50">
           {{ initLoading ? "初始化中..." : "初始化系统" }}
         </button>
       </form>
@@ -50,25 +50,25 @@
       <form v-else class="space-y-4" @submit.prevent="handleLogin">
         <div>
           <label for="login-username" class="block text-sm text-[var(--text-secondary)] mb-1.5">用户名</label>
-          <input id="login-username" autocomplete="username" v-model="loginForm.username" type="text" required placeholder="请输入用户名"
-            class="w-full px-3 py-2.5 bg-[var(--bg-primary)] border border-[var(--border)] rounded text-[var(--text-primary)] placeholder-[var(--text-tertiary)]
-                   focus:outline-none focus:border-[var(--accent)] focus:ring-1 focus:ring-[var(--accent)]/30 transition-colors" />
+          <input id="login-username" autocomplete="username" v-model="loginForm.username" type="text" required placeholder="请输入用户名" :aria-describedby="error ? 'login-error' : undefined"
+            class="w-full px-3 py-2.5 bg-[var(--bg-primary)] border border-[var(--border)] rounded-lg text-[var(--text-primary)] placeholder-[var(--text-tertiary)]
+                   focus:border-[var(--accent)] focus-visible:ring-2 focus-visible:ring-[var(--accent)]/35 transition-colors" />
         </div>
         <div>
           <label for="login-password" class="block text-sm text-[var(--text-secondary)] mb-1.5">密码</label>
-          <input id="login-password" autocomplete="current-password" v-model="loginForm.password" type="password" required placeholder="请输入密码"
-            class="w-full px-3 py-2.5 bg-[var(--bg-primary)] border border-[var(--border)] rounded text-[var(--text-primary)] placeholder-[var(--text-tertiary)]
-                   focus:outline-none focus:border-[var(--accent)] focus:ring-1 focus:ring-[var(--accent)]/30 transition-colors" />
+          <input id="login-password" autocomplete="current-password" v-model="loginForm.password" type="password" required placeholder="请输入密码" :aria-describedby="error ? 'login-error' : undefined"
+            class="w-full px-3 py-2.5 bg-[var(--bg-primary)] border border-[var(--border)] rounded-lg text-[var(--text-primary)] placeholder-[var(--text-tertiary)]
+                   focus:border-[var(--accent)] focus-visible:ring-2 focus-visible:ring-[var(--accent)]/35 transition-colors" />
         </div>
 
         <button type="submit" :disabled="loginLoading" :aria-busy="loginLoading || undefined"
-          class="w-full mt-2 py-2.5 bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white font-medium rounded transition-colors disabled:opacity-50">
+          class="w-full mt-2 py-2.5 bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white font-medium rounded-lg transition-colors disabled:opacity-50">
           {{ loginLoading ? "登录中..." : "登录" }}
         </button>
       </form>
 
       <!-- 错误提示 -->
-      <div v-if="error" role="alert" class="mt-4 px-3 py-2.5 bg-red-500/10 border border-red-500/30 rounded text-[var(--error-ink)] text-sm flex items-center gap-2">
+      <div v-if="error" id="login-error" role="alert" class="mt-4 px-3 py-2.5 bg-[var(--error-ink)]/10 border border-[var(--error-ink)]/30 rounded-lg text-[var(--error-ink)] text-sm flex items-center gap-2">
         <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
           <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
             d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />

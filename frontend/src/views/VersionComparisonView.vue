@@ -79,8 +79,8 @@
               class="shrink-0 border px-1.5 py-0.5 text-[10px] font-medium"
               :class="
                 deleteIds.has(archive.id)
-                  ? 'border-red-500/70 bg-red-500/10 text-red-400'
-                  : 'border-emerald-500/60 bg-emerald-500/10 text-emerald-400'
+                  ? 'border-[var(--error-ink)]/70 bg-[var(--error-ink)]/10 text-[var(--error-ink)]'
+                  : 'border-[var(--positive-ink)]/60 bg-[var(--positive-ink)]/10 text-[var(--positive-ink)]'
               "
               >{{ deleteIds.has(archive.id) ? "待删除" : "保留" }}</span
             >
@@ -95,8 +95,8 @@
                 class="shrink-0 px-1.5 py-0.5 text-[10px] font-medium"
                 :class="
                   recommendedArchiveId === archive.id
-                    ? 'bg-emerald-500/15 text-emerald-400'
-                    : 'bg-amber-500/10 text-amber-400'
+                    ? 'bg-emerald-500/15 text-[var(--positive-ink)]'
+                    : 'bg-amber-500/10 text-[var(--warning-ink)]'
                 "
                 >{{
                   recommendedArchiveId === archive.id
@@ -148,7 +148,7 @@
           />
           <p
             v-else-if="pageErrors[archive.id]"
-            class="px-4 text-center text-xs text-red-400"
+            class="px-4 text-center text-xs text-[var(--error-ink)]"
           >
             该版本没有第 {{ displayPage(archive) }} 页
           </p>
@@ -191,7 +191,7 @@
       </button>
       <button
         v-else
-        class="inline-flex h-8 items-center gap-1.5 border border-emerald-500/70 px-3 text-xs text-emerald-400 hover:bg-emerald-500/10 disabled:opacity-50"
+        class="inline-flex h-8 items-center gap-1.5 border border-emerald-500/70 px-3 text-xs text-[var(--positive-ink)] hover:bg-emerald-500/10 disabled:opacity-50"
         :disabled="isKeepingAll"
         @click="keepAllComparedVersions"
       >

@@ -112,7 +112,7 @@
               </RouterLink>
               <button
                 type="button"
-                class="flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-red-400 transition-colors hover:bg-[var(--header-hover)]"
+                class="flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-[var(--error-ink)] transition-colors hover:bg-[var(--header-hover)]"
                 role="menuitem"
                 @click="handleLogout"
               >

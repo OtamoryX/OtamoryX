@@ -9,7 +9,7 @@
         </label>
         <span
           v-if="activeIsDirty"
-          class="inline-flex items-center gap-1 text-xs text-amber-600 dark:text-amber-300"
+          class="inline-flex items-center gap-1 text-xs text-[var(--warning-ink)]"
         >
           <span
             class="h-1.5 w-1.5 rounded-full bg-amber-500"

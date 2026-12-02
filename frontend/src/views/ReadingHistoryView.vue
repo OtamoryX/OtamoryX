@@ -39,11 +39,11 @@
         加载中...
       </div>
 
-      <div v-else-if="error" class="py-16 text-center">
-        <p class="text-sm text-red-400">阅读记录加载失败</p>
+      <div v-else-if="error" role="alert" class="py-16 text-center">
+        <p class="text-sm text-[var(--error-ink)]">阅读记录加载失败</p>
         <button
           type="button"
-          class="mt-3 min-h-9 rounded border border-[var(--border)] px-3 text-sm text-[var(--text-secondary)] hover:bg-[var(--bg-tertiary)]"
+          class="mt-3 min-h-9 rounded-lg border border-[var(--border)] px-3 text-sm text-[var(--text-secondary)] hover:bg-[var(--bg-tertiary)]"
           @click="refetch()"
         >
           重试
@@ -54,16 +54,16 @@
         暂无阅读记录
       </div>
 
-      <div v-else class="space-y-2">
+      <div v-else class="space-y-3">
         <button
           v-for="item in historyItems"
           :key="item.archiveId"
           type="button"
-          class="group flex w-full items-center gap-3 rounded border border-[var(--border)] bg-[var(--bg-card)] p-3 text-left transition-colors hover:border-[var(--accent)] sm:gap-4 sm:p-3"
+          class="group flex w-full items-center gap-3 rounded-[14px] border border-[var(--border)] bg-[var(--bg-card)] p-3 text-left shadow-[var(--shadow-card)] transition-[border-color,box-shadow] duration-200 hover:border-[var(--accent)] hover:shadow-[var(--shadow-card-hover)] sm:gap-4 sm:p-4"
           :aria-label="`继续阅读 ${displayTitle(item)}`"
           @click="continueReading(item.archiveId)"
         >
-          <div class="h-24 w-16 shrink-0 overflow-hidden rounded-sm bg-[var(--bg-tertiary)] sm:h-32 sm:w-[5.333rem]">
+          <div class="h-24 w-16 shrink-0 overflow-hidden rounded-md bg-[var(--bg-tertiary)] sm:h-28 sm:w-[76px]">
             <img
               v-if="coverUrls[item.archiveId]"
               :src="coverUrls[item.archiveId]"
@@ -78,10 +78,10 @@
             </div>
           </div>
 
-          <div class="min-w-0 flex-1 self-stretch py-0.5 sm:py-1">
+          <div class="min-w-0 flex-1 self-stretch py-0.5 sm:py-1 flex flex-col justify-between">
             <div class="flex items-start justify-between gap-2">
               <div class="min-w-0">
-                <h2 class="truncate text-sm font-semibold text-[var(--text-primary)] sm:text-base">
+                <h2 class="truncate text-sm font-medium text-[var(--text-primary)] sm:text-base">
                   {{ displayTitle(item) }}
                 </h2>
                 <p v-if="displaySubtitle(item)" class="mt-0.5 truncate text-xs text-[var(--text-tertiary)]">
@@ -89,25 +89,26 @@
                 </p>
               </div>
               <span
-                class="shrink-0 rounded-sm px-1.5 py-0.5 text-[11px]"
+                class="shrink-0 rounded-md px-2 py-0.5 text-xs font-medium"
                 :class="item.status === 'read'
-                  ? 'bg-emerald-500/10 text-emerald-500'
+                  ? 'bg-[var(--positive-ink)]/10 text-[var(--positive-ink)]'
                   : 'bg-[var(--accent)]/10 text-[var(--accent-ink)]'"
               >
                 {{ item.status === "read" ? "已读" : "阅读中" }}
               </span>
             </div>
 
-            <div class="mt-3 flex items-center justify-between gap-2 text-xs text-[var(--text-secondary)]">
-              <span class="truncate">第 {{ item.currentPage }} / {{ item.pageCount || item.totalPages }} 页</span>
-              <span class="shrink-0">{{ progressPercent(item) }}%</span>
-            </div>
-            <div class="mt-1.5 h-1 overflow-hidden rounded-full bg-[var(--bg-tertiary)]">
-              <div class="h-full origin-left rounded-full bg-[var(--accent)] transition-transform" :style="{ transform: `scaleX(${progressPercent(item) / 100})` }" />
-            </div>
-            <div class="mt-2 flex items-center justify-between gap-2 text-[11px] text-[var(--text-tertiary)]">
-              <span class="truncate">{{ formatTime(item.lastReadAt) }}</span>
-              <span class="shrink-0 text-[var(--accent-ink)] transition-colors group-hover:text-[var(--text-primary)]">继续阅读 →</span>
+            <div>
+              <div class="mt-3 flex items-center justify-between gap-2 text-xs text-[var(--text-secondary)] tabular-nums">
+                <span class="truncate">第 {{ item.currentPage }} / {{ item.pageCount || item.totalPages }} 页</span>
+                <span class="shrink-0">{{ progressPercent(item) }}%</span>
+              </div>
+              <div class="mt-1.5 h-1 overflow-hidden rounded-full bg-[var(--bg-tertiary)]">
+                <div class="h-full origin-left rounded-full bg-[var(--accent)] transition-transform duration-300" :style="{ transform: `scaleX(${progressPercent(item) / 100})` }" />
+              </div>
+              <div class="mt-2 flex items-center justify-between gap-2 text-xs text-[var(--text-tertiary)] tabular-nums">
+                <span class="truncate">最近阅读 · {{ formatTime(item.lastReadAt) }}</span>
+              </div>
             </div>
           </div>
         </button>
