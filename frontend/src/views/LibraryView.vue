@@ -1375,6 +1375,7 @@ const { data, isLoading, refetch, error } = useQuery({
     }
     return await searchArchives(searchParams.value);
   },
+  enabled: computed(() => libraryViewMode.value === "single"),
   retry: 1,
 });
 
@@ -1448,6 +1449,7 @@ const { data: collectionReviewsData, refetch: refetchCollectionReviews } =
   useQuery({
     queryKey: ["collectionReviews"],
     queryFn: getCollectionReviews,
+    enabled: computed(() => libraryViewMode.value === "collections"),
     staleTime: 30_000,
     retry: 1,
   });
@@ -1496,7 +1498,9 @@ const { data: batchProgressData } = useQuery({
     if (ids.length === 0) return [];
     return await getBatchProgress(ids);
   },
-  enabled: computed(() => archives.value.length > 0),
+  enabled: computed(
+    () => libraryViewMode.value === "single" && archives.value.length > 0,
+  ),
   retry: false,
   staleTime: 5 * 60 * 1000,
 });
@@ -1638,8 +1642,8 @@ const handleTagClick = (tag: Tag) => {
 const setLibraryViewMode = (mode: "single" | "collections" | "versions") => {
   libraryViewMode.value = mode;
   if (mode === "collections") collectionPage.value = 1;
-  if (mode === "collections") void refetchCollections();
-  if (mode === "versions") void refetchVersionGroups();
+  // Reactive query keys/enabled fetch the selected view; a manual refetch can
+  // cancel and duplicate the background request when cached data is stale.
 };
 
 const openCollection = (collection: CollectionSummary) => {
@@ -2055,10 +2059,9 @@ const closeCreateCategoryModal = () => {
   createCategoryInitialSearchParams.value = {};
 };
 
-const handleSelectCategory = async (categoryId: string | null) => {
+const handleSelectCategory = (categoryId: string | null) => {
   libraryStore.selectCategory(categoryId);
   currentPage.value = 1;
-  await refetch();
 };
 
 const handleEditCategory = (category: Category) => {

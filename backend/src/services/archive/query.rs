@@ -112,8 +112,13 @@ impl ArchiveQueryService {
             joins, where_clause, order_clause
         );
 
-        // 执行计数查询
-        let total = self.execute_count_query(&count_query, &bind_values).await?;
+        // Random selection only consumes the sampled rows. Counting every matching archive
+        // (with the same joins) doubles the work and is immediately discarded by all callers.
+        let total = if options.random {
+            0
+        } else {
+            self.execute_count_query(&count_query, &bind_values).await?
+        };
 
         // 执行数据查询
         let mut bind_values_with_pagination = bind_values;

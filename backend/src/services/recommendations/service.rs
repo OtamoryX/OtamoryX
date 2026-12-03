@@ -544,74 +544,79 @@ impl RandomService {
         );
 
         let filters_json = serde_json::to_string(&params).unwrap_or_else(|_| "{}".to_string());
-        let session_insert = sqlx::query("INSERT INTO random_recommendation_sessions (id,user_id,filters_json,exploration_ratio,candidate_count,keep_count,unknown_count,downrank_count,returned_count,explored_count,algorithm_version,algorithm_variant,candidate_topics_json,exploration_topics_json,semantic_arm,semantic_weight,semantic_policy_version,semantic_eligible_count) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
-            .bind(&session_id)
-            .bind(user_id)
-            .bind(filters_json)
-            .bind(exploration_ratio)
-            .bind((keep_count + unknown_count + downrank_count + auto_delete_count) as i64)
-            .bind(keep_count as i64)
-            .bind(unknown_count as i64)
-            .bind(downrank_count as i64)
-            .bind(selected.len() as i64)
-            .bind(explored_count as i64)
-            .bind(algorithm.name())
-            .bind(algorithm.name())
-            .bind(serde_json::to_string(&candidate_topics).unwrap_or_else(|_| "[]".to_string()))
-            .bind(serde_json::to_string(&exploration_topics).unwrap_or_else(|_| "[]".to_string()))
-            .bind(semantic_arm)
-            .bind(semantic_weight)
-            .bind(semantic_policy_version)
-            .bind(semantic_eligible_count)
-            .execute(self.query_service.db()).await;
-        if let Err(error) = session_insert {
-            tracing::warn!(%error, "random recommendation audit tables unavailable");
-        }
-        for (position, archive) in selected.iter().enumerate() {
-            let (_, tier, weight) = weighted_snapshot
-                .iter()
-                .find(|(id, _, _)| id == &archive.id)
-                .cloned()
-                .unwrap_or_else(|| (archive.id.clone(), PreferenceTier::Unknown, 1.0));
-            let topics = topic_snapshots
-                .get(&archive.id)
-                .cloned()
-                .unwrap_or_default();
-            let item_id = Uuid::new_v4().to_string();
-            let item_insert = sqlx::query("INSERT INTO random_recommendation_items (id,session_id,user_id,archive_id,position,preference_tier,sampling_weight,is_exploration,topics_json,semantic_edge_a_id,semantic_edge_b_id,semantic_base_weight,semantic_bonus) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)")
-                .bind(&item_id)
+        // Keep the audit row, every served card and graph attribution atomic. The previous
+        // per-card commits made one refresh wait on dozens of WAL fsyncs and held the write
+        // lock long enough to queue the following impression report behind it.
+        let audit_result: Result<()> = async {
+            let mut transaction = self.query_service.db().begin().await?;
+            sqlx::query("INSERT INTO random_recommendation_sessions (id,user_id,filters_json,exploration_ratio,candidate_count,keep_count,unknown_count,downrank_count,returned_count,explored_count,algorithm_version,algorithm_variant,candidate_topics_json,exploration_topics_json,semantic_arm,semantic_weight,semantic_policy_version,semantic_eligible_count) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
                 .bind(&session_id)
                 .bind(user_id)
-                .bind(&archive.id)
-                .bind(position as i64)
-                .bind(preference_tier_name(tier))
-                .bind(weight)
-                .bind((tier == PreferenceTier::Unknown) as i64)
-                .bind(serde_json::to_string(&topics).unwrap_or_else(|_| "[]".to_string()))
-                .bind(Option::<&str>::None)
-                .bind(Option::<&str>::None)
-                .bind(Option::<f64>::None)
-                .bind(0.0_f64)
-                .execute(self.query_service.db()).await;
-            match item_insert {
-                Ok(_) => {
-                    if let Some(attributions) = graph_attribution_snapshot.get(&archive.id) {
-                        if let Err(error) = weighted_graph::record_graph_trials(
-                            self.query_service.db(),
-                            &item_id,
-                            user_id,
-                            attributions,
-                        )
-                        .await
-                        {
-                            tracing::warn!(%error, archive_id = %archive.id, "weighted tag graph trial attribution was not recorded");
-                        }
+                .bind(filters_json)
+                .bind(exploration_ratio)
+                .bind((keep_count + unknown_count + downrank_count + auto_delete_count) as i64)
+                .bind(keep_count as i64)
+                .bind(unknown_count as i64)
+                .bind(downrank_count as i64)
+                .bind(selected.len() as i64)
+                .bind(explored_count as i64)
+                .bind(algorithm.name())
+                .bind(algorithm.name())
+                .bind(serde_json::to_string(&candidate_topics).unwrap_or_else(|_| "[]".to_string()))
+                .bind(serde_json::to_string(&exploration_topics).unwrap_or_else(|_| "[]".to_string()))
+                .bind(semantic_arm)
+                .bind(semantic_weight)
+                .bind(semantic_policy_version)
+                .bind(semantic_eligible_count)
+                .execute(&mut *transaction)
+                .await?;
+            for (position, archive) in selected.iter().enumerate() {
+                let (_, tier, weight) = weighted_snapshot
+                    .iter()
+                    .find(|(id, _, _)| id == &archive.id)
+                    .cloned()
+                    .unwrap_or_else(|| (archive.id.clone(), PreferenceTier::Unknown, 1.0));
+                let topics = topic_snapshots
+                    .get(&archive.id)
+                    .cloned()
+                    .unwrap_or_default();
+                let item_id = Uuid::new_v4().to_string();
+                sqlx::query("INSERT INTO random_recommendation_items (id,session_id,user_id,archive_id,position,preference_tier,sampling_weight,is_exploration,topics_json,semantic_edge_a_id,semantic_edge_b_id,semantic_base_weight,semantic_bonus) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)")
+                    .bind(&item_id)
+                    .bind(&session_id)
+                    .bind(user_id)
+                    .bind(&archive.id)
+                    .bind(position as i64)
+                    .bind(preference_tier_name(tier))
+                    .bind(weight)
+                    .bind((tier == PreferenceTier::Unknown) as i64)
+                    .bind(serde_json::to_string(&topics).unwrap_or_else(|_| "[]".to_string()))
+                    .bind(Option::<&str>::None)
+                    .bind(Option::<&str>::None)
+                    .bind(Option::<f64>::None)
+                    .bind(0.0_f64)
+                    .execute(&mut *transaction)
+                    .await?;
+                if let Some(attributions) = graph_attribution_snapshot.get(&archive.id) {
+                    if let Err(error) = weighted_graph::record_graph_trials_in_transaction(
+                        &mut transaction,
+                        &item_id,
+                        user_id,
+                        attributions,
+                    )
+                    .await
+                    {
+                        tracing::warn!(%error, archive_id = %archive.id, "weighted tag graph trial attribution was not recorded");
+                        return Err(error);
                     }
                 }
-                Err(error) => {
-                    tracing::warn!(%error, "random recommendation item audit unavailable");
-                }
             }
+            transaction.commit().await?;
+            Ok(())
+        }
+        .await;
+        if let Err(error) = audit_result {
+            tracing::warn!(%error, "random recommendation audit unavailable");
         }
 
         if let Err(error) = ContentProfileService::new(self.query_service.db().clone())
@@ -716,17 +721,6 @@ impl RandomService {
         session_id: &str,
         positions: &[u32],
     ) -> Result<Option<u64>> {
-        let session_exists: Option<String> = sqlx::query_scalar(
-            "SELECT id FROM random_recommendation_sessions WHERE id = ? AND user_id = ?",
-        )
-        .bind(session_id)
-        .bind(user_id)
-        .fetch_optional(self.query_service.db())
-        .await
-        .context("failed to load recommendation session for impressions")?;
-        if session_exists.is_none() {
-            return Ok(None);
-        }
         let unique_positions: Vec<u32> = positions
             .iter()
             .copied()
@@ -734,26 +728,54 @@ impl RandomService {
             .into_iter()
             .collect();
         if unique_positions.is_empty() {
-            return Ok(Some(0));
+            return Ok(sqlx::query_scalar::<_, String>(
+                "SELECT id FROM random_recommendation_sessions WHERE id = ? AND user_id = ?",
+            )
+            .bind(session_id)
+            .bind(user_id)
+            .fetch_optional(self.query_service.db())
+            .await
+            .context("failed to load recommendation session for impressions")?
+            .map(|_| 0));
         }
         let placeholders = unique_positions
             .iter()
             .map(|_| "?")
             .collect::<Vec<_>>()
             .join(",");
+        // Ownership is part of the same write statement, so the normal path is one round trip
+        // instead of a separate ownership SELECT holding a pool connection before the UPDATE.
         let query = format!(
             "UPDATE random_recommendation_items
              SET visible_at = COALESCE(visible_at, CURRENT_TIMESTAMP)
-             WHERE session_id = ? AND user_id = ? AND position IN ({placeholders})"
+             WHERE session_id = ? AND user_id = ? AND position IN ({placeholders})
+               AND EXISTS (
+                   SELECT 1 FROM random_recommendation_sessions
+                   WHERE id = ? AND user_id = ?
+               )"
         );
         let mut request = sqlx::query(&query).bind(session_id).bind(user_id);
         for position in &unique_positions {
             request = request.bind(*position as i64);
         }
+        request = request.bind(session_id).bind(user_id);
         let result = request
             .execute(self.query_service.db())
             .await
             .context("failed to record recommendation impressions")?;
+        if result.rows_affected() == 0 {
+            let owned = sqlx::query_scalar::<_, String>(
+                "SELECT id FROM random_recommendation_sessions WHERE id = ? AND user_id = ?",
+            )
+            .bind(session_id)
+            .bind(user_id)
+            .fetch_optional(self.query_service.db())
+            .await
+            .context("failed to load recommendation session for impressions")?;
+            if owned.is_none() {
+                return Ok(None);
+            }
+        }
         Ok(Some(result.rows_affected()))
     }
 

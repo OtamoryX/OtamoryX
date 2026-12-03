@@ -919,6 +919,13 @@ async fn impressions_mark_only_viewed_cards_of_the_owned_session() {
         .await
         .expect("record impressions");
     assert_eq!(recorded, Some(2));
+    assert_eq!(
+        service
+            .record_visible_positions("user-a", "owned", &[200])
+            .await
+            .expect("ignore an unknown position in an owned session"),
+        Some(0)
+    );
 
     let visible: Vec<i64> = sqlx::query_scalar(
         "SELECT position FROM random_recommendation_items WHERE session_id='owned' AND visible_at IS NOT NULL ORDER BY position",

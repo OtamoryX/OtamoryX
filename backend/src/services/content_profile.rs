@@ -8,10 +8,10 @@ use anyhow::{anyhow, Context, Result};
 use chrono::{Duration, Utc};
 use image::{imageops::FilterType, GenericImageView};
 use serde_json::{json, Value};
-use sqlx::{Pool, Row, Sqlite};
+use sqlx::{Pool, QueryBuilder, Row, Sqlite};
 use std::path::Path;
 use std::{
-    collections::{BTreeSet, HashSet},
+    collections::{BTreeMap, BTreeSet, HashSet},
     sync::{Arc, OnceLock},
     time::Duration as StdDuration,
 };
@@ -37,6 +37,21 @@ fn content_profile_signal() -> &'static Arc<Notify> {
 
 pub fn notify_content_profile_worker() {
     content_profile_signal().notify_waiters();
+}
+
+fn profile_trigger(trigger: &str) -> bool {
+    matches!(
+        trigger,
+        "recommendation"
+            | "visible"
+            | "open"
+            | "page_turn"
+            | "exit"
+            | "continue_reading"
+            | "repeat_open"
+            | "manual_delete"
+            | "restore"
+    )
 }
 
 #[derive(Clone)]
@@ -83,33 +98,128 @@ impl ContentProfileService {
     /// Queue an existing archive only when a real user/recommendation event has
     /// touched it. This is the cold-start boundary: there is no library scan.
     pub async fn enqueue_for_trigger(&self, archive_id: &str, trigger: &str) -> Result<bool> {
-        if !matches!(
-            trigger,
-            "recommendation"
-                | "visible"
-                | "open"
-                | "page_turn"
-                | "exit"
-                | "continue_reading"
-                | "repeat_open"
-                | "manual_delete"
-                | "restore"
-        ) {
+        if !profile_trigger(trigger) {
             return Ok(false);
         }
         self.enqueue_for_archive(archive_id, trigger, false).await
     }
 
+    /// Queue profiles for a batch of recommendation-selected archives. The rows are read once
+    /// and committed in one transaction; calling the single-archive path for every card made a
+    /// carousel refresh perform dozens of independent WAL commits before it could respond.
     pub async fn enqueue_for_archives(
         &self,
         archive_ids: Vec<String>,
         trigger: &str,
     ) -> Result<u64> {
+        if !profile_trigger(trigger) {
+            return Ok(0);
+        }
+        let ids = archive_ids
+            .into_iter()
+            .filter(|id| !id.is_empty())
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect::<Vec<_>>();
+        if ids.is_empty() {
+            return Ok(0);
+        }
+
+        let placeholders = ids.iter().map(|_| "?").collect::<Vec<_>>().join(",");
+        let archive_sql =
+            format!("SELECT id, file_hash, page_count FROM archives WHERE id IN ({placeholders})");
+        let mut archive_request = sqlx::query(&archive_sql);
+        for id in &ids {
+            archive_request = archive_request.bind(id);
+        }
+        let mut archives = BTreeMap::<String, (String, i32)>::new();
+        for row in archive_request.fetch_all(&self.pool).await? {
+            archives.insert(
+                row.get::<String, _>("id"),
+                (
+                    row.get::<String, _>("file_hash"),
+                    row.get::<i32, _>("page_count"),
+                ),
+            );
+        }
+
         let mut queued = 0;
-        for archive_id in archive_ids {
-            if self.enqueue_for_trigger(&archive_id, trigger).await? {
+        for id in ids.iter().filter(|id| !archives.contains_key(*id)) {
+            if self.enqueue_for_archive(id, trigger, false).await? {
                 queued += 1;
             }
+        }
+        if archives.is_empty() {
+            return Ok(queued);
+        }
+
+        let profile_sql = format!(
+            "SELECT archive_id, content_fingerprint, status, coverage
+             FROM archive_content_profiles
+             WHERE profile_version = ? AND archive_id IN ({placeholders})
+             ORDER BY archive_id, updated_at DESC, rowid DESC"
+        );
+        let mut profile_request = sqlx::query(&profile_sql).bind(CONTENT_PROFILE_VERSION);
+        for id in archives.keys() {
+            profile_request = profile_request.bind(id);
+        }
+        let mut latest_profiles = BTreeMap::<(String, String), (String, f64)>::new();
+        for row in profile_request.fetch_all(&self.pool).await? {
+            latest_profiles
+                .entry((row.get("archive_id"), row.get("content_fingerprint")))
+                .or_insert((row.get("status"), row.get("coverage")));
+        }
+
+        let needy = archives
+            .into_iter()
+            .filter(|(id, (fingerprint, _))| {
+                !latest_profiles
+                    .get(&(id.clone(), fingerprint.clone()))
+                    .is_some_and(|(status, coverage)| {
+                        matches!(status.as_str(), "completed" | "partial") && *coverage >= 0.60
+                    })
+            })
+            .collect::<Vec<_>>();
+        if needy.is_empty() {
+            return Ok(queued);
+        }
+
+        let mut transaction = self.pool.begin().await?;
+        let mut profile_insert = QueryBuilder::new(
+            "INSERT OR IGNORE INTO archive_content_profiles
+             (id, archive_id, content_fingerprint, profile_version, expected_page_count) ",
+        );
+        profile_insert.push_values(&needy, |mut values, (archive_id, (fingerprint, pages))| {
+            values
+                .push_bind(Uuid::new_v4().to_string())
+                .push_bind(archive_id)
+                .push_bind(fingerprint)
+                .push_bind(CONTENT_PROFILE_VERSION)
+                .push_bind(pages);
+        });
+        profile_insert.build().execute(&mut *transaction).await?;
+
+        let mut job_insert = QueryBuilder::new(
+            "INSERT OR IGNORE INTO content_profile_jobs
+             (id, archive_id, content_fingerprint, profile_version, trigger_source) ",
+        );
+        job_insert.push_values(&needy, |mut values, (archive_id, (fingerprint, _))| {
+            values
+                .push_bind(Uuid::new_v4().to_string())
+                .push_bind(archive_id)
+                .push_bind(fingerprint)
+                .push_bind(CONTENT_PROFILE_VERSION)
+                .push_bind(trigger);
+        });
+        let inserted = job_insert
+            .build()
+            .execute(&mut *transaction)
+            .await?
+            .rows_affected();
+        transaction.commit().await?;
+        if inserted > 0 {
+            notify_content_profile_worker();
+            queued += inserted;
         }
         Ok(queued)
     }
@@ -1148,6 +1258,78 @@ mod tests {
             .await
             .unwrap(),
             "completed"
+        );
+
+        pool.close().await;
+        let _ = std::fs::remove_dir_all(temp_dir);
+    }
+
+    #[tokio::test]
+    async fn batch_enqueue_deduplicates_archives_and_skips_completed_profiles() {
+        let temp_dir =
+            std::env::temp_dir().join(format!("otamoryx-profile-batch-{}", Uuid::new_v4()));
+        std::fs::create_dir_all(&temp_dir).expect("profile test directory should be created");
+        let archive_path = temp_dir.join("archive.cbz");
+        let pool = profile_test_pool(&archive_path).await;
+        sqlx::query(
+            "INSERT INTO archives (id, title, path, file_hash, file_size, page_count) VALUES
+             ('archive-2', 'second', '/tmp/second.cbz', 'hash-2', 1, 1),
+             ('archive-4', 'already profiled', '/tmp/fourth.cbz', 'hash-4', 1, 1)",
+        )
+        .execute(&pool)
+        .await
+        .expect("additional archives should be inserted");
+        sqlx::query(
+            "INSERT INTO archive_content_profiles
+             (id, archive_id, content_fingerprint, profile_version, status, coverage)
+             VALUES ('profile-4', 'archive-4', 'hash-4', ?, 'completed', 0.8)",
+        )
+        .bind(CONTENT_PROFILE_VERSION)
+        .execute(&pool)
+        .await
+        .expect("completed profile should be inserted");
+
+        let service = ContentProfileService::new(pool.clone());
+        let queued = service
+            .enqueue_for_archives(
+                vec![
+                    "archive-1".to_string(),
+                    "archive-2".to_string(),
+                    "archive-2".to_string(),
+                    "archive-4".to_string(),
+                ],
+                "recommendation",
+            )
+            .await
+            .expect("batch enqueue should succeed");
+        assert_eq!(queued, 2);
+        assert_eq!(
+            sqlx::query_scalar::<_, i64>(
+                "SELECT COUNT(*) FROM content_profile_jobs WHERE archive_id IN ('archive-1','archive-2','archive-4')",
+            )
+            .fetch_one(&pool)
+            .await
+            .unwrap(),
+            2
+        );
+        assert_eq!(
+            sqlx::query_scalar::<_, i64>(
+                "SELECT COUNT(*) FROM content_profile_jobs WHERE archive_id = 'archive-4'",
+            )
+            .fetch_one(&pool)
+            .await
+            .unwrap(),
+            0
+        );
+        assert_eq!(
+            service
+                .enqueue_for_archives(
+                    vec!["archive-1".to_string(), "archive-2".to_string()],
+                    "recommendation",
+                )
+                .await
+                .expect("second batch enqueue should succeed"),
+            0
         );
 
         pool.close().await;

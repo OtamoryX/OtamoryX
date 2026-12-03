@@ -1270,17 +1270,14 @@ pub fn updated_user_influence(
     Ok(next.clamp(0.0, 1.0))
 }
 
-/// Records edge attribution for a returned recommendation item.
-pub async fn record_graph_trials(
-    pool: &Pool<Sqlite>,
+/// Records attribution in the caller's transaction so one recommendation session
+/// does not pay a separate WAL commit for every edge.
+pub async fn record_graph_trials_in_transaction(
+    transaction: &mut Transaction<'_, Sqlite>,
     item_id: &str,
     user_id: &str,
     attributions: &[GraphEdgeAttribution],
 ) -> Result<()> {
-    if attributions.is_empty() {
-        return Ok(());
-    }
-    let mut transaction = pool.begin().await?;
     for attribution in attributions {
         validate_signed_weight(attribution.signed_contribution)?;
         if attribution.signed_contribution <= 0.0 {
@@ -1289,6 +1286,8 @@ pub async fn record_graph_trials(
         if attribution.tag_a_id >= attribution.tag_b_id {
             return Err(anyhow!("graph trial edge IDs must be canonical"));
         }
+    }
+    for attribution in attributions {
         sqlx::query(
             "INSERT OR IGNORE INTO random_recommendation_graph_trials
              (id, item_id, user_id, tag_a_id, tag_b_id, signed_contribution,
@@ -1302,10 +1301,9 @@ pub async fn record_graph_trials(
         .bind(&attribution.tag_b_id)
         .bind(attribution.signed_contribution)
         .bind(serde_json::to_string(&attribution.source_archive_ids)?)
-        .execute(&mut *transaction)
+        .execute(&mut **transaction)
         .await?;
     }
-    transaction.commit().await?;
     Ok(())
 }
 
@@ -1522,6 +1520,53 @@ mod tests {
             sqlx::query(statement).execute(&pool).await.unwrap();
         }
         pool
+    }
+
+    #[tokio::test]
+    async fn graph_trials_join_the_callers_audit_transaction() {
+        let pool = feedback_test_pool().await;
+        sqlx::query(
+            "INSERT INTO random_recommendation_sessions (id, user_id, expires_at)
+             VALUES ('session-1', 'user-1', datetime('now', '+1 day'))",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO random_recommendation_items (id, session_id, user_id, archive_id)
+             VALUES ('item-1', 'session-1', 'user-1', 'archive-1')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        let mut transaction = pool.begin().await.unwrap();
+        record_graph_trials_in_transaction(
+            &mut transaction,
+            "item-1",
+            "user-1",
+            &[GraphEdgeAttribution {
+                tag_a_id: "tag-a".to_string(),
+                tag_b_id: "tag-b".to_string(),
+                signed_contribution: 0.4,
+                source_archive_ids: vec!["archive-1".to_string()],
+            }],
+        )
+        .await
+        .unwrap();
+        let inside: i64 =
+            sqlx::query_scalar("SELECT COUNT(*) FROM random_recommendation_graph_trials")
+                .fetch_one(&mut *transaction)
+                .await
+                .unwrap();
+        assert_eq!(inside, 1);
+        transaction.rollback().await.unwrap();
+        let after: i64 =
+            sqlx::query_scalar("SELECT COUNT(*) FROM random_recommendation_graph_trials")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(after, 0);
     }
 
     async fn insert_feedback_trial(

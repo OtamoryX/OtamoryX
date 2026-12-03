@@ -10,7 +10,7 @@ use crate::models::{Archive, VersionCandidate, VersionCleanupResponse, VersionGr
 use crate::services::trash::TrashService;
 
 use super::identity::{content_unit_key, IdentityFact};
-use super::query::load_archive;
+use super::query::load_archives;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -46,15 +46,12 @@ pub async fn list_version_groups(
     .context("Failed to load version candidates")?;
 
     let mut grouped =
-        HashMap::<String, Vec<(IdentityFact, Archive, Option<String>, Option<String>)>>::new();
+        HashMap::<String, Vec<(IdentityFact, String, Option<String>, Option<String>)>>::new();
     for row in rows {
         let archive_id: String = row.get("archive_id");
-        let Some(archive) = load_archive(pool, &archive_id).await? else {
-            continue;
-        };
         let evidence_json: String = row.get("evidence_json");
         let fact = IdentityFact {
-            archive_id,
+            archive_id: archive_id.clone(),
             raw_filename: row.get("raw_filename"),
             parent_path: row.get("parent_path"),
             normalized_key: row.get("normalized_key"),
@@ -77,11 +74,39 @@ pub async fn list_version_groups(
             .unwrap_or_else(|| content_unit_key(&fact));
         grouped.entry(content_key).or_default().push((
             fact,
-            archive,
+            archive_id,
             row.get("collection_id"),
             row.get("collection_title"),
         ));
     }
+
+    let archive_ids = grouped
+        .values()
+        .flatten()
+        .map(|(_, archive_id, _, _)| archive_id.clone())
+        .collect::<Vec<_>>();
+    let mut archives = load_archives(pool, &archive_ids).await?;
+    // Preserve the original behavior: rows without a live archive do not
+    // contribute to a group, and the remaining live members may still form one.
+    for entries in grouped.values_mut() {
+        entries.retain(|(_, archive_id, _, _)| archives.contains_key(archive_id));
+    }
+    let mut group_keys = grouped
+        .iter()
+        .filter(|(_, entries)| entries.len() >= 2)
+        .filter_map(|(group_key, entries)| {
+            let matched_member_count = matching_archive_ids.map_or(entries.len(), |ids| {
+                entries
+                    .iter()
+                    .filter(|entry| ids.contains(&entry.1))
+                    .count()
+            });
+            (matching_archive_ids.is_none() || matched_member_count > 0)
+                .then_some(group_key.clone())
+        })
+        .collect::<Vec<_>>();
+    group_keys.sort();
+    let decision_statuses = load_version_group_decisions(pool, &group_keys).await?;
 
     let mut groups = Vec::new();
     for (group_key, mut entries) in grouped {
@@ -89,62 +114,75 @@ pub async fn list_version_groups(
             continue;
         }
         entries.sort_by(|left, right| {
-            right
-                .1
+            let left_archive = &archives[&left.1];
+            let right_archive = &archives[&right.1];
+            right_archive
                 .page_count
-                .cmp(&left.1.page_count)
-                .then_with(|| right.1.file_size.cmp(&left.1.file_size))
+                .cmp(&left_archive.page_count)
+                .then_with(|| right_archive.file_size.cmp(&left_archive.file_size))
         });
+
         let display_title = entries[0].0.display_title.clone();
         let matched_member_count = matching_archive_ids
             .map(|ids| {
                 entries
                     .iter()
-                    .filter(|entry| ids.contains(&entry.1.id))
+                    .filter(|entry| ids.contains(&entry.1))
                     .count()
             })
             .unwrap_or(entries.len());
         if matching_archive_ids.is_some() && matched_member_count == 0 {
             continue;
         }
-        let status = sqlx::query_scalar::<_, String>(
-            "SELECT status FROM version_group_decisions WHERE group_key = ?",
-        )
-        .bind(&group_key)
-        .fetch_optional(pool)
-        .await?
-        .unwrap_or_else(|| "active".to_string());
+        let status = decision_statuses
+            .get(&group_key)
+            .cloned()
+            .unwrap_or_else(|| "active".to_string());
+
         let confidence = entries
             .iter()
             .map(|entry| entry.0.confidence)
             .fold(1.0, f64::min);
-        let recommendation = recommend_version(&entries, confidence, &status);
+        let recommendation = recommend_version(&entries, &archives, confidence, &status);
         let recommended_archive_id = recommendation.as_ref().map(|value| value.0.clone());
         let reclaimable_size = recommended_archive_id
             .as_ref()
-            .and_then(|id| entries.iter().find(|entry| entry.1.id == *id))
+            .and_then(|id| entries.iter().find(|entry| entry.1 == *id))
             .map(|keeper| {
-                entries.iter().map(|entry| entry.1.file_size).sum::<i64>() - keeper.1.file_size
+                entries
+                    .iter()
+                    .map(|entry| archives[&entry.1].file_size)
+                    .sum::<i64>()
+                    - archives[&keeper.1].file_size
             })
             .unwrap_or(0);
         let collection_id = entries.iter().find_map(|entry| entry.2.clone());
         let collection_title = entries.iter().find_map(|entry| entry.3.clone());
-        let subtitle = entries.iter().find_map(|entry| entry.1.subtitle.clone());
+        let subtitle = entries
+            .iter()
+            .find_map(|entry| archives[&entry.1].subtitle.clone());
         let unit_label = unit_label(&entries[0].0);
         let members: Vec<VersionCandidate> = entries
             .into_iter()
-            .map(|(fact, archive, _, _)| VersionCandidate {
-                matches_filter: matching_archive_ids.is_some_and(|ids| ids.contains(&archive.id)),
-                is_recommended: recommended_archive_id.as_deref() == Some(archive.id.as_str()),
-                recommendation_reasons: recommendation
-                    .as_ref()
-                    .filter(|value| value.0 == archive.id)
-                    .map(|value| value.1.clone())
-                    .unwrap_or_default(),
-                archive,
-                confidence: fact.confidence,
+            .filter_map(|(fact, archive_id, _, _)| {
+                archives
+                    .remove(&archive_id)
+                    .map(|archive| VersionCandidate {
+                        matches_filter: matching_archive_ids
+                            .is_some_and(|ids| ids.contains(&archive.id)),
+                        is_recommended: recommended_archive_id.as_deref()
+                            == Some(archive.id.as_str()),
+                        recommendation_reasons: recommendation
+                            .as_ref()
+                            .filter(|value| value.0 == archive.id)
+                            .map(|value| value.1.clone())
+                            .unwrap_or_default(),
+                        archive,
+                        confidence: fact.confidence,
+                    })
             })
             .collect();
+
         groups.push(VersionGroup {
             id: version_group_id(&group_key),
             group_key,
@@ -509,6 +547,29 @@ pub(crate) async fn load_idempotent_version_cleanup(
         )),
     }
 }
+pub(crate) async fn load_version_group_decisions(
+    pool: &Pool<Sqlite>,
+    group_keys: &[String],
+) -> Result<std::collections::HashMap<String, String>> {
+    if group_keys.is_empty() {
+        return Ok(HashMap::new());
+    }
+    // One JSON bind avoids SQLite's parameter limit for large libraries.
+    let keys = serde_json::to_string(group_keys)?;
+    let rows = sqlx::query(
+        "SELECT group_key, status FROM version_group_decisions
+         WHERE group_key IN (SELECT value FROM json_each(?))",
+    )
+    .bind(keys)
+    .fetch_all(pool)
+    .await
+    .context("Failed to load version group decisions")?;
+    Ok(rows
+        .into_iter()
+        .map(|row| (row.get("group_key"), row.get("status")))
+        .collect())
+}
+
 pub(crate) fn version_priority(group: &VersionGroup) -> u8 {
     if group.status == "keep_all" {
         2
@@ -544,7 +605,8 @@ pub(crate) fn unit_label(fact: &IdentityFact) -> String {
     "未编号内容".to_string()
 }
 pub(crate) fn recommend_version(
-    entries: &[(IdentityFact, Archive, Option<String>, Option<String>)],
+    entries: &[(IdentityFact, String, Option<String>, Option<String>)],
+    archives: &HashMap<String, Archive>,
     confidence: f64,
     status: &str,
 ) -> Option<(String, Vec<String>)> {
@@ -553,31 +615,33 @@ pub(crate) fn recommend_version(
     }
     let min_pages = entries
         .iter()
-        .map(|entry| entry.1.page_count)
+        .map(|entry| archives[&entry.1].page_count)
         .min()
         .unwrap_or(0);
     let max_pages = entries
         .iter()
-        .map(|entry| entry.1.page_count)
+        .map(|entry| archives[&entry.1].page_count)
         .max()
         .unwrap_or(0);
     if max_pages - min_pages > std::cmp::max(4, max_pages / 10) {
         return None;
     }
     let keeper = entries.iter().max_by(|left, right| {
-        let left_density = if left.1.page_count > 0 {
-            left.1.file_size as f64 / f64::from(left.1.page_count)
+        let left_archive = &archives[&left.1];
+        let right_archive = &archives[&right.1];
+        let left_density = if left_archive.page_count > 0 {
+            left_archive.file_size as f64 / f64::from(left_archive.page_count)
         } else {
             0.0
         };
-        let right_density = if right.1.page_count > 0 {
-            right.1.file_size as f64 / f64::from(right.1.page_count)
+        let right_density = if right_archive.page_count > 0 {
+            right_archive.file_size as f64 / f64::from(right_archive.page_count)
         } else {
             0.0
         };
-        left.1
+        left_archive
             .page_count
-            .cmp(&right.1.page_count)
+            .cmp(&right_archive.page_count)
             .then_with(|| left_density.total_cmp(&right_density))
     })?;
     let mut reasons = Vec::new();
@@ -587,5 +651,5 @@ pub(crate) fn recommend_version(
         reasons.push("页数一致，单位页文件大小更高".to_string());
     }
     reasons.push("文件名识别置信度较高".to_string());
-    Some((keeper.1.id.clone(), reasons))
+    Some((keeper.1.clone(), reasons))
 }

@@ -778,3 +778,311 @@ async fn groups_terminal_sequence_suffixes_across_languages_without_grouping_a_l
     assert!(terminal_sequence_suffix("連載 第01-06話").is_none());
     assert!(terminal_sequence_suffix("短編集 その1-2").is_none());
 }
+
+async fn version_listing_schema(pool: &Pool<Sqlite>) {
+    sqlx::raw_sql(
+        "CREATE TABLE archives (
+            id TEXT PRIMARY KEY, title TEXT NOT NULL, subtitle TEXT, subtitle_language TEXT,
+            path TEXT NOT NULL, file_hash TEXT NOT NULL, file_size INTEGER NOT NULL,
+            page_count INTEGER NOT NULL, created_at DATETIME NOT NULL, updated_at DATETIME NOT NULL
+        );
+        CREATE TABLE tags (id TEXT PRIMARY KEY, name TEXT NOT NULL, namespace TEXT NOT NULL);
+        CREATE TABLE archive_tags (archive_id TEXT NOT NULL, tag_id TEXT NOT NULL);
+        CREATE TABLE tag_localizations (
+            tag_id TEXT NOT NULL, locale TEXT NOT NULL, name TEXT, status TEXT NOT NULL,
+            PRIMARY KEY(tag_id, locale)
+        );
+        CREATE TABLE archive_identity_facts (
+            archive_id TEXT PRIMARY KEY, raw_filename TEXT NOT NULL, parent_path TEXT NOT NULL,
+            normalized_key TEXT NOT NULL, display_title TEXT NOT NULL, creator TEXT,
+            unit_type TEXT NOT NULL, volume_number TEXT, chapter_number TEXT, issue_number TEXT,
+            raw_number TEXT, edition_marker TEXT, confidence REAL NOT NULL,
+            evidence_json TEXT NOT NULL, content_unit_key TEXT,
+            FOREIGN KEY (archive_id) REFERENCES archives(id) ON DELETE CASCADE
+        );
+        CREATE TABLE collections (id TEXT PRIMARY KEY, display_title TEXT NOT NULL);
+        CREATE TABLE collection_members (collection_id TEXT NOT NULL, archive_id TEXT NOT NULL);
+        CREATE TABLE version_group_decisions (group_key TEXT PRIMARY KEY, status TEXT NOT NULL);",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+async fn seed_version_listing_archive(
+    pool: &Pool<Sqlite>,
+    id: &str,
+    group: &str,
+    page_count: i64,
+    file_size: i64,
+    confidence: f64,
+    collection: Option<(&str, &str)>,
+) {
+    sqlx::query(
+        "INSERT INTO archives
+         (id, title, subtitle, subtitle_language, path, file_hash, file_size, page_count, created_at, updated_at)
+         VALUES (?, ?, ?, 'en', ?, ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)",
+    )
+    .bind(id)
+    .bind(format!("Volume {id}"))
+    .bind(format!("Subtitle {id}"))
+    .bind(format!("/library/{id}.cbz"))
+    .bind(format!("hash-{id}"))
+    .bind(file_size)
+    .bind(page_count)
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO archive_identity_facts
+         (archive_id, raw_filename, parent_path, normalized_key, display_title, unit_type,
+          volume_number, confidence, evidence_json, content_unit_key)
+         VALUES (?, ?, '/library', ?, 'Synthetic Series', 'volume', ?, ?, '{}', ?)",
+    )
+    .bind(id)
+    .bind(format!("{id}.cbz"))
+    .bind(group)
+    .bind(group)
+    .bind(confidence)
+    .bind(group)
+    .execute(pool)
+    .await
+    .unwrap();
+    let tag_id = format!("tag-{group}");
+    sqlx::query(
+        "INSERT OR IGNORE INTO tags (id, name, namespace) VALUES (?, 'fixture', 'general')",
+    )
+    .bind(&tag_id)
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query("INSERT INTO archive_tags (archive_id, tag_id) VALUES (?, ?)")
+        .bind(id)
+        .bind(&tag_id)
+        .execute(pool)
+        .await
+        .unwrap();
+    if let Some((collection_id, collection_title)) = collection {
+        sqlx::query("INSERT OR IGNORE INTO collections (id, display_title) VALUES (?, ?)")
+            .bind(collection_id)
+            .bind(collection_title)
+            .execute(pool)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO collection_members (collection_id, archive_id) VALUES (?, ?)")
+            .bind(collection_id)
+            .bind(id)
+            .execute(pool)
+            .await
+            .unwrap();
+    }
+}
+
+#[tokio::test]
+async fn version_listing_preserves_groups_filtering_recommendations_and_tags() {
+    let pool = SqlitePoolOptions::new()
+        .max_connections(1)
+        .connect("sqlite::memory:")
+        .await
+        .unwrap();
+    version_listing_schema(&pool).await;
+    for (id, pages, size) in [("a1", 17_i64, 100_i64), ("a2", 20, 200), ("a3", 20, 300)] {
+        seed_version_listing_archive(&pool, id, "group-a", pages, size, 0.9, None).await;
+    }
+    for (id, pages, size) in [("b1", 20_i64, 100_i64), ("b2", 20, 150)] {
+        seed_version_listing_archive(&pool, id, "group-b", pages, size, 0.9, None).await;
+    }
+    for (id, pages, size) in [("c1", 20_i64, 100_i64), ("c2", 20, 100)] {
+        seed_version_listing_archive(&pool, id, "group-c", pages, size, 0.5, None).await;
+    }
+    seed_version_listing_archive(&pool, "solo", "group-solo", 20, 100, 0.9, None).await;
+    sqlx::query(
+        "INSERT INTO version_group_decisions (group_key, status) VALUES ('group-b', 'keep_all')",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let groups = list_version_groups(&pool, None, None, None).await.unwrap();
+    assert_eq!(groups.len(), 3);
+    let group_a = groups
+        .iter()
+        .find(|group| group.group_key == "group-a")
+        .unwrap();
+    assert_eq!(group_a.members.len(), 3);
+    assert_eq!(
+        group_a
+            .members
+            .iter()
+            .map(|member| member.archive.id.as_str())
+            .collect::<Vec<_>>(),
+        vec!["a3", "a2", "a1"]
+    );
+    assert_eq!(group_a.recommended_archive_id.as_deref(), Some("a3"));
+    assert_eq!(group_a.reclaimable_size, 300);
+    assert_eq!(group_a.matched_member_count, 3);
+    assert!(group_a
+        .members
+        .iter()
+        .all(|member| member.archive.tags.len() == 1));
+    assert_eq!(group_a.members[0].archive.tags[0].name, "fixture");
+    assert_eq!(
+        group_a.members[0].archive.subtitle.as_deref(),
+        Some("Subtitle a3")
+    );
+    let group_b = groups
+        .iter()
+        .find(|group| group.group_key == "group-b")
+        .unwrap();
+    assert_eq!(group_b.status, "keep_all");
+    assert!(group_b.recommended_archive_id.is_none());
+    let group_c = groups
+        .iter()
+        .find(|group| group.group_key == "group-c")
+        .unwrap();
+    assert!(group_c.recommended_archive_id.is_none());
+
+    let filter = std::collections::HashSet::from(["a1".to_string()]);
+    let filtered = list_version_groups(&pool, Some(&filter), None, None)
+        .await
+        .unwrap();
+    assert_eq!(filtered.len(), 1);
+    assert_eq!(filtered[0].group_key, "group-a");
+    assert_eq!(filtered[0].matched_member_count, 1);
+    assert_eq!(
+        filtered[0]
+            .members
+            .iter()
+            .filter(|member| member.matches_filter)
+            .map(|member| member.archive.id.as_str())
+            .collect::<Vec<_>>(),
+        vec!["a1"]
+    );
+
+    let by_members = list_version_groups(&pool, None, Some("memberCount"), Some("asc"))
+        .await
+        .unwrap();
+    let first_two = by_members[..2]
+        .iter()
+        .map(|group| group.group_key.as_str())
+        .collect::<Vec<_>>();
+    assert!(first_two.contains(&"group-b") && first_two.contains(&"group-c"));
+    assert_eq!(by_members[2].group_key, "group-a");
+}
+
+#[tokio::test]
+async fn version_listing_query_count_is_constant_for_a_large_library() {
+    use sqlx::Row;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+    use std::time::Instant;
+
+    let path = std::env::temp_dir().join(format!(
+        "otamoryx-version-list-{}.sqlite",
+        uuid::Uuid::new_v4()
+    ));
+    let options = sqlx::sqlite::SqliteConnectOptions::new()
+        .filename(&path)
+        .create_if_missing(true);
+    let setup_pool = SqlitePoolOptions::new()
+        .max_connections(1)
+        .connect_with(options.clone())
+        .await
+        .unwrap();
+    version_listing_schema(&setup_pool).await;
+    const GROUPS: usize = 300;
+    for index in 0..GROUPS {
+        let group = format!("group-{index:03}");
+        for member in 1..=2 {
+            seed_version_listing_archive(
+                &setup_pool,
+                &format!("{group}-{member}"),
+                &group,
+                20,
+                100 + member as i64,
+                0.9,
+                None,
+            )
+            .await;
+        }
+    }
+    setup_pool.close().await;
+
+    let acquisitions = Arc::new(AtomicUsize::new(0));
+    let counter = acquisitions.clone();
+    let pool = SqlitePoolOptions::new()
+        .max_connections(1)
+        .test_before_acquire(false)
+        .before_acquire(move |_connection, _metadata| {
+            let counter = counter.clone();
+            Box::pin(async move {
+                counter.fetch_add(1, Ordering::SeqCst);
+                Ok::<bool, sqlx::Error>(true)
+            })
+        })
+        .connect_with(options)
+        .await
+        .unwrap();
+
+    acquisitions.store(0, Ordering::SeqCst);
+    let legacy_started = Instant::now();
+    let identity_rows = sqlx::query(
+        "SELECT archive_id, content_unit_key FROM archive_identity_facts ORDER BY normalized_key, archive_id",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    let mut legacy_groups = std::collections::HashSet::new();
+    for row in &identity_rows {
+        let archive_id: String = row.get("archive_id");
+        legacy_groups.insert(row.get::<String, _>("content_unit_key"));
+        sqlx::query("SELECT id, title FROM archives WHERE id = ?")
+            .bind(&archive_id)
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+        sqlx::query("SELECT archive_id, tag_id FROM archive_tags WHERE archive_id = ?")
+            .bind(&archive_id)
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    }
+    for group in &legacy_groups {
+        sqlx::query("SELECT status FROM version_group_decisions WHERE group_key = ?")
+            .bind(group)
+            .fetch_optional(&pool)
+            .await
+            .unwrap();
+    }
+    let legacy_elapsed = legacy_started.elapsed();
+    let legacy_count = acquisitions.swap(0, Ordering::SeqCst);
+    assert_eq!(
+        legacy_count,
+        1 + identity_rows.len() * 2 + legacy_groups.len()
+    );
+
+    let started = Instant::now();
+    let groups = list_version_groups(&pool, None, None, None).await.unwrap();
+    let elapsed = started.elapsed();
+    let current_count = acquisitions.load(Ordering::SeqCst);
+    assert_eq!(groups.len(), GROUPS);
+    assert!(groups.iter().all(|group| group.members.len() == 2));
+    assert!(
+        current_count <= 4,
+        "expected at most four queries, got {current_count}"
+    );
+    println!(
+        "version_listing_perf fixture_rows={} groups={} legacy_queries={} current_queries={} legacy_elapsed_ms={:.3} current_elapsed_ms={:.3}",
+        identity_rows.len(),
+        GROUPS,
+        legacy_count,
+        current_count,
+        legacy_elapsed.as_secs_f64() * 1000.0,
+        elapsed.as_secs_f64() * 1000.0
+    );
+
+    pool.close().await;
+    for suffix in ["", "-shm", "-wal"] {
+        std::fs::remove_file(format!("{}{suffix}", path.display())).ok();
+    }
+}

@@ -9,11 +9,13 @@ import RandomCarousel from "@/components/library/RandomCarousel.vue";
 
 const apiMocks = vi.hoisted(() => ({
   getRandomArchiveSession: vi.fn(),
+  getArchiveThumbnail: vi.fn(),
   reportRandomRecommendationImpressions: vi.fn(),
 }));
 
 vi.mock("@/utils/api", () => ({
   getRandomArchiveSession: apiMocks.getRandomArchiveSession,
+  getArchiveThumbnail: apiMocks.getArchiveThumbnail,
   reportRandomRecommendationImpressions:
     apiMocks.reportRandomRecommendationImpressions,
 }));
@@ -75,7 +77,7 @@ const session = {
   })),
 };
 
-const mountCarousel = (props: { searchQuery?: string } = {}) =>
+const mountCarousel = (props: { searchQuery?: string } = {}, realCards = false) =>
   mount(RandomCarousel, {
     props,
     global: {
@@ -90,7 +92,7 @@ const mountCarousel = (props: { searchQuery?: string } = {}) =>
           },
         ],
       ],
-      stubs: { ArchiveThumbnailCard: true },
+      stubs: { ArchiveThumbnailCard: !realCards },
     },
   });
 
@@ -190,6 +192,62 @@ describe("RandomCarousel impressions", () => {
       ["session-1", [4, 5]],
       ["session-1", [4, 5]],
     ]);
+    wrapper.unmount();
+  });
+
+  it("renders a genuinely new response without waiting for pending thumbnail requests", async () => {
+    const nextArchives = session.archives.map((archive) => ({
+      ...archive,
+      id: `next-${archive.id}`,
+    }));
+    apiMocks.getRandomArchiveSession
+      .mockResolvedValueOnce(session)
+      .mockResolvedValueOnce({ ...session, sessionId: "next-session", archives: nextArchives });
+    apiMocks.getArchiveThumbnail.mockImplementation(() => new Promise(() => {}));
+    const wrapper = mountCarousel({}, true);
+    await flushPromises();
+    expect(apiMocks.getArchiveThumbnail).toHaveBeenCalledTimes(6);
+    const shelf = wrapper.get(".carousel-scroll").element;
+    Object.defineProperty(shelf, "scrollTo", { value: vi.fn() });
+
+    await wrapper.get('[aria-label="换一批随机精选"]').trigger("click");
+    await flushPromises();
+    expect(apiMocks.getRandomArchiveSession).toHaveBeenCalledTimes(2);
+    expect(apiMocks.getArchiveThumbnail).toHaveBeenCalledTimes(12);
+    expect(wrapper.findAll("[data-book-id]").map((card) => card.attributes("data-book-id")))
+      .toEqual(nextArchives.map((archive) => archive.id));
+    expect(wrapper.get('[aria-label="换一批随机精选"]').attributes("disabled")).toBeUndefined();
+    expect(apiMocks.reportRandomRecommendationImpressions).not.toHaveBeenCalled();
+    wrapper.unmount();
+  });
+
+  it("waits for in-flight and newly discovered exposure persistence before drawing again", async () => {
+    vi.useFakeTimers();
+    let acknowledgeReport!: () => void;
+    apiMocks.reportRandomRecommendationImpressions.mockImplementationOnce(() =>
+      new Promise<void>((resolve) => { acknowledgeReport = resolve; }),
+    );
+    const wrapper = mountCarousel();
+    await flushPromises();
+    Object.defineProperty(wrapper.get(".carousel-scroll").element, "scrollTo", { value: vi.fn() });
+    const observer = FakeIntersectionObserver.instances.at(-1)!;
+    observer.trigger([4]);
+    await vi.advanceTimersByTimeAsync(400);
+    observer.trigger([5], true);
+
+    await wrapper.get('[aria-label="换一批随机精选"]').trigger("click");
+    expect(apiMocks.getRandomArchiveSession).toHaveBeenCalledTimes(1);
+    acknowledgeReport();
+    await flushPromises();
+
+    expect(apiMocks.reportRandomRecommendationImpressions.mock.calls).toEqual([
+      ["session-1", [4]],
+      ["session-1", [5]],
+    ]);
+    expect(apiMocks.getRandomArchiveSession).toHaveBeenCalledTimes(2);
+    expect(apiMocks.getRandomArchiveSession.mock.invocationCallOrder[1]).toBeGreaterThan(
+      apiMocks.reportRandomRecommendationImpressions.mock.invocationCallOrder[1],
+    );
     wrapper.unmount();
   });
 

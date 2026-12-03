@@ -326,11 +326,12 @@ pub(crate) fn summary_from_row(row: sqlx::sqlite::SqliteRow) -> CollectionSummar
         progress_percentage: None,
     }
 }
-pub(crate) async fn load_archive(pool: &Pool<Sqlite>, id: &str) -> Result<Option<Archive>> {
-    Ok(load_archives(pool, &[id.to_string()]).await?.remove(id))
-}
-
-async fn load_archives(pool: &Pool<Sqlite>, ids: &[String]) -> Result<HashMap<String, Archive>> {
+/// Load a whole version listing in one archive query, preserving the exact
+/// archive shape used by the collection endpoints.
+pub(crate) async fn load_archives(
+    pool: &Pool<Sqlite>,
+    ids: &[String],
+) -> Result<HashMap<String, Archive>> {
     if ids.is_empty() {
         return Ok(HashMap::new());
     }
