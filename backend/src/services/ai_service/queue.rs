@@ -986,9 +986,6 @@ async fn notify_downstream_after_queue_outcome(
             notify_ai_queue();
         }
     }
-    if job.job_type == CONTENT_ANALYSIS_CANONICALIZE_JOB {
-        crate::services::notify_preference_decision_worker();
-    }
     Ok(())
 }
 
@@ -1290,6 +1287,10 @@ async fn fail_or_retry_job(
     source_hash: Option<&str>,
     error: &TitleTranslationJobError,
 ) -> Result<()> {
+    if is_retired_theme_job_type(job_type) {
+        retire_theme_jobs(pool).await?;
+        return Ok(());
+    }
     if !is_current_job_attempt(pool, job_id, attempt_id).await? {
         return Ok(());
     }
@@ -1420,7 +1421,7 @@ async fn fail_or_retry_job(
     .await?;
     transaction.commit().await?;
     match job_type {
-        CONTENT_ANALYSIS_RECONCILE_JOB | CONTENT_ANALYSIS_SYNTHESIZE_JOB => {
+        CONTENT_ANALYSIS_RECONCILE_JOB => {
             if let Err(sync_error) =
                 crate::services::content_analysis::service::mark_content_analysis_run_failure(
                     pool,
@@ -1436,25 +1437,6 @@ async fn fail_or_retry_job(
                     job_type,
                     error = %sync_error,
                     "failed to synchronize content analysis run failure"
-                );
-            }
-        }
-        CONTENT_ANALYSIS_CANONICALIZE_JOB => {
-            if let Err(sync_error) = crate::services::content_analysis::theme_canonicalization::mark_content_analysis_canonicalization_failure(
-                pool,
-                job_id,
-                archive_id.unwrap_or_default(),
-                source_hash,
-                &error.message,
-                final_failure,
-            )
-            .await
-            {
-                tracing::warn!(
-                    job_id,
-                    job_type,
-                    error = %sync_error,
-                    "failed to synchronize content analysis canonicalization failure"
                 );
             }
         }
@@ -2464,7 +2446,90 @@ mod tests {
                 .unwrap(),
                 "retired job type {job_type} must be ignored"
             );
+            let mut transaction = pool.begin().await.unwrap();
+            assert_eq!(
+                enqueue_pipeline_job_in_transaction(
+                    &mut transaction,
+                    "synthetic-retired-job",
+                    Some("archive"),
+                    "fingerprint",
+                    job_type,
+                    "{}",
+                    "llm",
+                    None,
+                    0,
+                    "retired-theme-job",
+                    ActiveQueueConflict::RaisePriorityAndReplacePayload("{}"),
+                )
+                .await
+                .unwrap(),
+                (false, false)
+            );
+            transaction.rollback().await.unwrap();
         }
+    }
+
+    #[tokio::test]
+    async fn retired_attempt_cannot_schedule_a_per_job_retry() {
+        let pool = sqlx::sqlite::SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        crate::database::run_sqlite_migrations(&pool).await.unwrap();
+        for job_type in [
+            CONTENT_ANALYSIS_SYNTHESIZE_JOB,
+            CONTENT_ANALYSIS_CANONICALIZE_JOB,
+        ] {
+            sqlx::query(
+                "INSERT INTO ai_processing_queue (id, job_type, status, executor_lane, attempts, lease_expires_at)
+                 VALUES (?, ?, 'processing', 'llm', 1, datetime('now', '+1 hour'))",
+            ).bind(job_type).bind(job_type).execute(&pool).await.unwrap();
+            sqlx::query(
+                "INSERT INTO ai_job_attempts (id, job_id, attempt_number) VALUES (?, ?, 1)",
+            )
+            .bind(format!("attempt-{job_type}"))
+            .bind(job_type)
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+        for job_type in [
+            CONTENT_ANALYSIS_SYNTHESIZE_JOB,
+            CONTENT_ANALYSIS_CANONICALIZE_JOB,
+        ] {
+            fail_or_retry_job(
+                &pool,
+                &AISettings::default(),
+                None,
+                job_type,
+                &format!("attempt-{job_type}"),
+                job_type,
+                None,
+                None,
+                &TitleTranslationJobError::retryable("synthetic late provider result"),
+            )
+            .await
+            .unwrap();
+            let state: (String, Option<String>, i64) = sqlx::query_as(
+                "SELECT status, next_run_at, attempts FROM ai_processing_queue WHERE id = ?",
+            )
+            .bind(job_type)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+            assert_eq!(state, ("failed".to_string(), None, 1));
+            let attempt: (String, Option<String>) =
+                sqlx::query_as("SELECT outcome, finished_at FROM ai_job_attempts WHERE job_id = ?")
+                    .bind(job_type)
+                    .fetch_one(&pool)
+                    .await
+                    .unwrap();
+            assert_eq!(attempt.0, "retired");
+            assert!(attempt.1.is_some());
+        }
+        assert!(next_retry_delay(&pool).await.unwrap().is_none());
+        assert!(claim_next_job(&pool).await.unwrap().is_none());
     }
 
     #[tokio::test]
@@ -2486,6 +2551,7 @@ mod tests {
              VALUES
                 ('synthesis-pending', 'pending', 'content_analysis_synthesize', CURRENT_TIMESTAMP, datetime('now', '+1 hour'), datetime('now', '+1 hour')),
                 ('canonical-processing', 'processing', 'content_analysis_canonicalize', CURRENT_TIMESTAMP, datetime('now', '+1 hour'), datetime('now', '+1 hour')),
+                ('synthesis-waiting', 'waiting_dependency', 'content_analysis_synthesize', CURRENT_TIMESTAMP, NULL, NULL),
                 ('canonical-completed', 'completed', 'content_analysis_canonicalize', CURRENT_TIMESTAMP, NULL, NULL),
                 ('ordinary-pending', 'pending', 'auto_tagging', CURRENT_TIMESTAMP, NULL, CURRENT_TIMESTAMP)",
         )
@@ -2500,7 +2566,7 @@ mod tests {
         .await
         .unwrap();
 
-        assert_eq!(retire_theme_jobs(&pool).await.unwrap(), 2);
+        assert_eq!(retire_theme_jobs(&pool).await.unwrap(), 3);
 
         let retired: Vec<(
             String,
@@ -2512,7 +2578,7 @@ mod tests {
         )> = sqlx::query_as(
             "SELECT id, status, started_at, lease_expires_at, next_run_at, last_error
                  FROM ai_processing_queue
-                 WHERE id IN ('synthesis-pending', 'canonical-processing')
+                 WHERE id IN ('synthesis-pending', 'canonical-processing', 'synthesis-waiting')
                  ORDER BY id",
         )
         .fetch_all(&pool)
@@ -2531,6 +2597,14 @@ mod tests {
                 ),
                 (
                     "synthesis-pending".to_string(),
+                    "failed".to_string(),
+                    None,
+                    None,
+                    None,
+                    RETIRED_THEME_JOB_ERROR.to_string(),
+                ),
+                (
+                    "synthesis-waiting".to_string(),
                     "failed".to_string(),
                     None,
                     None,

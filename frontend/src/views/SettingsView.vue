@@ -2789,24 +2789,14 @@ const saveAIModelSettings = async (): Promise<boolean> => {
 };
 
 const handleControlAITaskQueue = async (
-  jobTypes: readonly string[],
+  jobType: string,
   action: "pause" | "resume" | "forceContinue",
 ) => {
-  const normalizedJobTypes = [...new Set(jobTypes)];
-  if (normalizedJobTypes.length === 0) return;
-  const controlKey =
-    normalizedJobTypes.length === 1
-      ? normalizedJobTypes[0]
-      : "content_analysis";
-  controllingAITaskQueue.value = controlKey;
+  controllingAITaskQueue.value = jobType;
   try {
     const completed = await runSettingsAction(
       async () => {
-        await Promise.all(
-          normalizedJobTypes.map((jobType) =>
-            controlAITaskQueue(jobType, action),
-          ),
-        );
+        await controlAITaskQueue(jobType, action);
         return true;
       },
       {
@@ -2817,7 +2807,7 @@ const handleControlAITaskQueue = async (
     if (completed) {
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ["ai-status"] }),
-        ...(normalizedJobTypes.includes("tag_relation_jev")
+        ...(jobType === "tag_relation_jev"
           ? [
               queryClient.invalidateQueries({
                 queryKey: ["weighted-tag-graph-status"],

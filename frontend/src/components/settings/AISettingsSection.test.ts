@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
-import { mount } from "@vue/test-utils";
-import { describe, expect, it } from "vitest";
+import { mount, type VueWrapper } from "@vue/test-utils";
+import { afterEach, describe, expect, it } from "vitest";
 import { defineComponent, h } from "vue";
 import AISettingsSection from "@/components/settings/AISettingsSection.vue";
 import { i18n } from "@/i18n";
@@ -147,7 +147,7 @@ const aiSettings = (): AISettings => ({
 });
 
 const aiStatus = (): AIStatus => ({
-  queueSize: 3,
+  queueSize: 2,
   processingCount: 1,
   completedToday: 0,
   failedToday: 0,
@@ -163,6 +163,7 @@ const aiStatus = (): AIStatus => ({
   taskQueues: [
     taskQueue({
       jobType: "content_analysis_reconcile",
+      pendingCount: 2,
       waitingForDependencyCount: 1,
       state: "waiting_for_dependency",
       blockingScope: "task",
@@ -170,16 +171,9 @@ const aiStatus = (): AIStatus => ({
       availableActions: ["forceContinue", "pause"],
     }),
     taskQueue({
-      jobType: "content_analysis_synthesize",
+      jobType: "auto_tagging",
       processingCount: 1,
       state: "running",
-      requiresModel: true,
-      availableActions: ["pause"],
-    }),
-    taskQueue({
-      jobType: "content_analysis_canonicalize",
-      pendingCount: 1,
-      state: "queued",
       requiresModel: true,
       availableActions: ["pause"],
     }),
@@ -250,6 +244,10 @@ const mountSection = (
     },
   });
 
+afterEach(() => {
+  i18n.global.locale.value = "zh-CN";
+});
+
 describe("AISettingsSection task queue controls", () => {
   it("labels tag relation scoring and explains paused cache behavior", () => {
     const status = aiStatus();
@@ -266,35 +264,117 @@ describe("AISettingsSection task queue controls", () => {
     expect(wrapper.text()).toContain("已有缓存继续参与推荐");
   });
 
-  it("shows pause alongside force continue for mixed tagging queues", () => {
+  it.each([
+    { locale: "zh-CN", intake: "入库处理", tagging: "自动标签" },
+    {
+      locale: "en-US",
+      intake: "Intake processing",
+      tagging: "Automatic tags",
+    },
+  ] as const)(
+    "shows distinct concrete queues without synthetic or retired controls in $locale",
+    ({ locale, intake, tagging }) => {
+      i18n.global.locale.value = locale;
+      const wrapper = mountSection();
+      const rows = wrapper.findAll('[data-testid^="task-queue-"]');
+
+      expect(rows.map((row) => row.attributes("data-testid"))).toEqual([
+        "task-queue-content_analysis_reconcile",
+        "task-queue-auto_tagging",
+      ]);
+      expect(rows.map((row) => row.get("p").text())).toEqual([intake, tagging]);
+      expect(rows.map((row) => row.findAll("button").length)).toEqual([2, 1]);
+      wrapper.unmount();
+    },
+  );
+
+  it("keeps intake and automatic tagging counts and states independent", () => {
+    const wrapper = mountSection();
+    const intake = wrapper.get(
+      '[data-testid="task-queue-content_analysis_reconcile"]',
+    );
+    const tagging = wrapper.get('[data-testid="task-queue-auto_tagging"]');
+
+    expect(intake.text()).toContain("待处理 2");
+    expect(intake.text()).toContain("处理中 0");
+    expect(intake.text()).toContain("等待依赖");
+    expect(intake.text()).not.toContain("运行中");
+    expect(tagging.text()).toContain("待处理 0");
+    expect(tagging.text()).toContain("处理中 1");
+    expect(tagging.text()).toContain("运行中");
+    expect(tagging.text()).not.toContain("等待依赖");
+  });
+
+  it("shows pause alongside force continue only for intake processing", () => {
     const wrapper = mountSection();
     const buttonTexts = wrapper
+      .get('[data-testid="task-queue-content_analysis_reconcile"]')
+      .findAll("button")
+      .map((button) => button.text().trim());
+    const taggingButtonTexts = wrapper
+      .get('[data-testid="task-queue-auto_tagging"]')
       .findAll("button")
       .map((button) => button.text().trim());
 
-    expect(buttonTexts).toContain("暂停");
-    expect(buttonTexts).toContain("强制继续");
+    expect(buttonTexts).toEqual(["暂停", "强制继续"]);
+    expect(taggingButtonTexts).toEqual(["暂停"]);
   });
 
-  it("emits pause for all shared tagging queue stages", async () => {
+  describe.each(["content_analysis_reconcile", "auto_tagging"])(
+    "%s controls",
+    (jobType) => {
+      it.each(["pause", "resume", "forceContinue"] as const)(
+        "emits %s for only its real job type",
+        async (action) => {
+          const status = aiStatus();
+          status.taskQueues = status.taskQueues.map((queue) =>
+            queue.jobType === jobType
+              ? taskQueue({
+                  jobType,
+                  state: action === "resume" ? "manually_paused" : "queued",
+                  manuallyPaused: action === "resume",
+                  availableActions: [action],
+                })
+              : queue,
+          );
+          const wrapper = mountSection("overview", status);
+
+          await wrapper
+            .get(`[data-testid="task-queue-${jobType}"]`)
+            .get("button")
+            .trigger("click");
+
+          expect(wrapper.emitted("control-task-queue")).toEqual([
+            [jobType, action],
+          ]);
+        },
+      );
+    },
+  );
+
+  it("tracks the loading action by the concrete queue identity", async () => {
     const wrapper = mountSection();
-    const pauseButton = wrapper
-      .findAll("button")
-      .find((button) => button.text().trim() === "暂停");
+    await wrapper.setProps({
+      controllingTaskQueue: "content_analysis_reconcile",
+    });
+    const intake = wrapper.get(
+      '[data-testid="task-queue-content_analysis_reconcile"]',
+    );
+    const tagging = wrapper.get('[data-testid="task-queue-auto_tagging"]');
 
-    expect(pauseButton).toBeDefined();
-    await pauseButton?.trigger("click");
-
-    expect(wrapper.emitted("control-task-queue")).toEqual([
-      [
-        [
-          "content_analysis_reconcile",
-          "content_analysis_synthesize",
-          "content_analysis_canonicalize",
-        ],
-        "pause",
-      ],
+    expect(
+      intake
+        .findAllComponents(GlassButtonStub)
+        .map((button: VueWrapper) => button.props()),
+    ).toEqual([
+      expect.objectContaining({ loading: true }),
+      expect.objectContaining({ loading: true }),
     ]);
+    expect(
+      tagging
+        .findAllComponents(GlassButtonStub)
+        .map((button: VueWrapper) => button.props()),
+    ).toEqual([expect.objectContaining({ loading: false, disabled: true })]);
   });
 });
 

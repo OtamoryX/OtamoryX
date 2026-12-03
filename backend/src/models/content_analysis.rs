@@ -84,24 +84,3 @@ pub struct ContentAnalysisTheme {
     pub name: Option<String>,
     pub status: String,
 }
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ModelContentAnalysis {
-    pub themes: Vec<String>,
-    #[serde(default)]
-    pub selected_tags: Vec<ContentSelectedTag>,
-    pub evidence: Vec<ModelEvidence>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ModelEvidence {
-    pub page: Option<i32>,
-    pub role: String,
-    pub themes: Vec<String>,
-    pub confidence: Option<f32>,
-    pub summary: String,
-    #[serde(default)]
-    pub sources: Vec<String>,
-}

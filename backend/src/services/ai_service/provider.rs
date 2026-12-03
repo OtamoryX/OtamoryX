@@ -2716,22 +2716,6 @@ pub(crate) async fn run_chat_completion_with_context(
         .await
 }
 
-pub(crate) async fn run_chat_completion_with_validation_with_context<F>(
-    settings: &AISettings,
-    task: AIWorkflowTask,
-    request_context: Option<&AIRequestContext>,
-    system: &str,
-    user: &str,
-    validate: F,
-) -> Result<String>
-where
-    F: Fn(&str) -> Result<()>,
-{
-    let payload = task_text_chat_completion_request(settings, task, system, user, 0.0);
-    send_internal_chat_completion_with_context(settings, task, payload, request_context, validate)
-        .await
-}
-
 /// Shared vision chat entry point for internal features that must inspect image pixels.
 /// Images are sent in the same order as the caller's page metadata.
 pub async fn run_vision_chat_completion(

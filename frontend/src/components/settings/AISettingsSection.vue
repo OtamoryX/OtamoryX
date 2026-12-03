@@ -2029,8 +2029,9 @@
           class="mt-3 divide-y divide-[var(--border)] border-y border-[var(--border)]"
         >
           <div
-            v-for="taskQueue in displayTaskQueues"
+            v-for="taskQueue in aiStatus?.taskQueues ?? []"
             :key="taskQueue.jobType"
+            :data-testid="`task-queue-${taskQueue.jobType}`"
             class="flex flex-wrap items-center justify-between gap-3 py-3"
           >
             <div class="min-w-0">
@@ -2151,13 +2152,7 @@
                 :loading-text="t('aiSettings.taskQueue.actions.loading')"
                 variant="secondary"
                 size="sm"
-                @click="
-                  emit(
-                    'control-task-queue',
-                    taskQueue.controlJobTypes,
-                    'resume',
-                  )
-                "
+                @click="emit('control-task-queue', taskQueue.jobType, 'resume')"
               >
                 {{ t("aiSettings.taskQueue.actions.resume") }}
               </GlassButton>
@@ -2168,9 +2163,7 @@
                 :loading-text="t('aiSettings.taskQueue.actions.loading')"
                 variant="secondary"
                 size="sm"
-                @click="
-                  emit('control-task-queue', taskQueue.controlJobTypes, 'pause')
-                "
+                @click="emit('control-task-queue', taskQueue.jobType, 'pause')"
               >
                 {{ t("aiSettings.taskQueue.actions.pause") }}
               </GlassButton>
@@ -2182,11 +2175,7 @@
                 variant="secondary"
                 size="sm"
                 @click="
-                  emit(
-                    'control-task-queue',
-                    taskQueue.controlJobTypes,
-                    'forceContinue',
-                  )
+                  emit('control-task-queue', taskQueue.jobType, 'forceContinue')
                 "
               >
                 {{ t("aiSettings.taskQueue.actions.forceContinue") }}
@@ -2221,7 +2210,6 @@ import type {
   AIConnectionProfile,
   AISettings,
   AIStatus,
-  AITaskQueueStatus,
   AITitleTranslationPreviewResponse,
   PendingAITagSuggestion,
   ReviewAITagSuggestionRequest,
@@ -2320,122 +2308,6 @@ const weightedTagGraphStatusClass = computed(() => {
   return "border-[var(--border)] bg-[var(--bg-tertiary)] text-[var(--text-secondary)]";
 });
 
-type TaskQueueAction = AITaskQueueStatus["availableActions"][number];
-type DisplayTaskQueue = AITaskQueueStatus & {
-  controlJobTypes: readonly string[];
-};
-
-const CONTENT_ANALYSIS_QUEUE_KEY = "content_analysis";
-const CONTENT_ANALYSIS_JOB_TYPES = new Set([
-  "content_analysis_reconcile",
-  "content_analysis_synthesize",
-  "content_analysis_canonicalize",
-]);
-const taskQueueStatePriority: Record<AITaskQueueStatus["state"], number> = {
-  manually_paused: 6,
-  running: 5,
-  queued: 4,
-  waiting_for_model: 3,
-  waiting_for_dependency: 2,
-  retry_waiting: 1,
-  idle: 0,
-};
-
-const isContentAnalysisQueue = (jobType: string) =>
-  CONTENT_ANALYSIS_JOB_TYPES.has(jobType);
-
-const toDisplayTaskQueue = (
-  taskQueue: AITaskQueueStatus,
-): DisplayTaskQueue => ({
-  ...taskQueue,
-  controlJobTypes: [taskQueue.jobType],
-});
-
-const earliestTaskQueueDate = (
-  taskQueues: readonly AITaskQueueStatus[],
-  field: "blockedUntil" | "nextRunAt",
-) =>
-  taskQueues
-    .map((taskQueue) => taskQueue[field])
-    .filter((value): value is string => Boolean(value))
-    .sort((left, right) => Date.parse(left) - Date.parse(right))[0] ?? null;
-
-const mergeContentAnalysisQueues = (
-  taskQueues: readonly AITaskQueueStatus[],
-): DisplayTaskQueue => {
-  const fallback = taskQueues[0];
-  if (!fallback) {
-    throw new Error("Cannot merge an empty content analysis queue");
-  }
-  const state =
-    [...taskQueues]
-      .sort(
-        (left, right) =>
-          taskQueueStatePriority[right.state] -
-          taskQueueStatePriority[left.state],
-      )
-      .at(0)?.state ?? fallback.state;
-  const relevantQueue =
-    taskQueues.find((taskQueue) => taskQueue.state === state) ?? fallback;
-  const availableActions = (
-    ["resume", "forceContinue", "pause"] as TaskQueueAction[]
-  ).filter((action) =>
-    taskQueues.some((taskQueue) => taskQueue.availableActions.includes(action)),
-  );
-
-  return {
-    ...relevantQueue,
-    jobType: CONTENT_ANALYSIS_QUEUE_KEY,
-    pendingCount: taskQueues.reduce(
-      (total, taskQueue) => total + taskQueue.pendingCount,
-      0,
-    ),
-    processingCount: taskQueues.reduce(
-      (total, taskQueue) => total + taskQueue.processingCount,
-      0,
-    ),
-    waitingForModelCount: taskQueues.reduce(
-      (total, taskQueue) => total + taskQueue.waitingForModelCount,
-      0,
-    ),
-    waitingForDependencyCount: taskQueues.reduce(
-      (total, taskQueue) => total + taskQueue.waitingForDependencyCount,
-      0,
-    ),
-    retryWaitingCount: taskQueues.reduce(
-      (total, taskQueue) => total + taskQueue.retryWaitingCount,
-      0,
-    ),
-    manuallyPaused: taskQueues.some((taskQueue) => taskQueue.manuallyPaused),
-    blockedUntil: earliestTaskQueueDate(taskQueues, "blockedUntil"),
-    nextRunAt: earliestTaskQueueDate(taskQueues, "nextRunAt"),
-    lastError:
-      taskQueues.find((taskQueue) => taskQueue.lastError)?.lastError ?? null,
-    requiresModel: taskQueues.some((taskQueue) => taskQueue.requiresModel),
-    availableActions,
-    controlJobTypes: taskQueues.map((taskQueue) => taskQueue.jobType),
-  };
-};
-
-const displayTaskQueues = computed<DisplayTaskQueue[]>(() => {
-  const taskQueues = props.aiStatus?.taskQueues ?? [];
-  const contentAnalysisQueues = taskQueues.filter((taskQueue) =>
-    isContentAnalysisQueue(taskQueue.jobType),
-  );
-  let contentAnalysisInserted = false;
-
-  return taskQueues.flatMap((taskQueue) => {
-    if (!isContentAnalysisQueue(taskQueue.jobType)) {
-      return [toDisplayTaskQueue(taskQueue)];
-    }
-    if (contentAnalysisInserted) {
-      return [];
-    }
-    contentAnalysisInserted = true;
-    return [mergeContentAnalysisQueues(contentAnalysisQueues)];
-  });
-});
-
 const emit = defineEmits<{
   save: [];
   discard: [];
@@ -2454,7 +2326,7 @@ const emit = defineEmits<{
   ];
   "undo-tagging-run": [runId: string];
   "control-task-queue": [
-    jobTypes: readonly string[],
+    jobType: string,
     action: "pause" | "resume" | "forceContinue",
   ];
   "open-jev-settings": [];
@@ -2817,12 +2689,7 @@ const taskQueueLabelKeys: Record<string, string> = {
   title_translation: "aiSettings.taskQueue.tasks.titleTranslation",
   title_language_detection: "aiSettings.taskQueue.tasks.titleLanguageDetection",
   tag_localization: "aiSettings.taskQueue.tasks.tagLocalization",
-  content_analysis: "aiSettings.taskQueue.tasks.contentAnalysis",
-  content_analysis_reconcile: "aiSettings.taskQueue.tasks.contentAnalysis",
-  content_analysis_synthesize:
-    "aiSettings.taskQueue.tasks.contentAnalysisSynthesize",
-  content_analysis_canonicalize:
-    "aiSettings.taskQueue.tasks.contentAnalysisCanonicalize",
+  content_analysis_reconcile: "aiSettings.taskQueue.tasks.intakeProcessing",
   ocr_extract: "aiSettings.taskQueue.tasks.ocrExtract",
   metadata_extract: "aiSettings.taskQueue.tasks.metadataExtract",
   auto_tagging: "aiSettings.taskQueue.tasks.autoTagging",

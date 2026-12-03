@@ -90,8 +90,6 @@ const TASK_QUEUE_TYPES: &[&str] = &[
     "title_translation",
     "title_language_detection",
     "content_analysis_reconcile",
-    "content_analysis_synthesize",
-    "content_analysis_canonicalize",
     "ocr_extract",
     "metadata_extract",
     "auto_tagging",
@@ -103,8 +101,6 @@ fn task_requires_model(job_type: &str) -> bool {
         job_type,
         "title_translation"
             | "title_language_detection"
-            | "content_analysis_synthesize"
-            | "content_analysis_canonicalize"
             | "auto_tagging"
             | "tag_localization"
             | "tag_relation_jev"
@@ -630,7 +626,7 @@ impl AIHandler {
             FROM ai_processing_queue queue
             WHERE status IN ('pending', 'processing', 'waiting_dependency') AND job_type IN (
                 'title_translation', 'title_language_detection', 'content_analysis_reconcile',
-                'content_analysis_synthesize', 'content_analysis_canonicalize', 'ocr_extract', 'metadata_extract', 'auto_tagging',
+                'ocr_extract', 'metadata_extract', 'auto_tagging',
                 'tag_localization', 'tag_relation_jev'
             )
             GROUP BY job_type
@@ -1030,13 +1026,21 @@ impl AIHandler {
             return Err(StatusCode::CONFLICT);
         }
 
-        sqlx::query(
+        let mut query = QueryBuilder::<Sqlite>::new(
             "UPDATE ai_processing_queue SET next_run_at = CURRENT_TIMESTAMP, last_error = NULL \
-             WHERE status = 'pending' AND last_error LIKE 'waiting for AI model availability%'",
-        )
-        .execute(&pool)
-        .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+             WHERE status = 'pending' AND last_error LIKE 'waiting for AI model availability%' \
+               AND job_type IN (",
+        );
+        let mut job_types = query.separated(", ");
+        for job_type in TASK_QUEUE_TYPES {
+            job_types.push_bind(*job_type);
+        }
+        job_types.push_unseparated(")");
+        query
+            .build()
+            .execute(&pool)
+            .await
+            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
         notify_ai_queue();
         Ok(StatusCode::NO_CONTENT)
     }
@@ -1118,6 +1122,134 @@ mod tests {
             .0;
         assert_eq!(detail.payload.as_deref(), Some("{}"));
         assert_eq!(detail.attempts.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn retired_theme_tasks_remain_readable_without_queue_controls() {
+        use crate::models::{AITaskQueueControlAction, AITaskQueueControlRequest};
+        use axum::{http::StatusCode, Json};
+
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        crate::database::run_sqlite_migrations(&pool).await.unwrap();
+        for job_type in [
+            "content_analysis_synthesize",
+            "content_analysis_canonicalize",
+        ] {
+            sqlx::query("INSERT INTO ai_processing_queue (id, job_type, status, payload) VALUES (?, ?, 'failed', '{}')")
+                .bind(job_type).bind(job_type).execute(&pool).await.unwrap();
+            let detail = AIHandler::get_ai_task(State(pool.clone()), Path(job_type.to_string()))
+                .await
+                .unwrap()
+                .0;
+            assert_eq!(detail.job_type, job_type);
+            assert_eq!(detail.payload.as_deref(), Some("{}"));
+            for action in [
+                AITaskQueueControlAction::Pause,
+                AITaskQueueControlAction::Resume,
+                AITaskQueueControlAction::ForceContinue,
+            ] {
+                assert_eq!(
+                    AIHandler::control_ai_task_queue(
+                        State(pool.clone()),
+                        Path(job_type.to_string()),
+                        Json(AITaskQueueControlRequest { action }),
+                    )
+                    .await,
+                    Err(StatusCode::NOT_FOUND)
+                );
+            }
+        }
+        let status = AIHandler::get_ai_status(State(pool.clone()))
+            .await
+            .unwrap()
+            .0;
+        assert!(status.task_queues.iter().all(|queue| ![
+            "content_analysis_synthesize",
+            "content_analysis_canonicalize"
+        ]
+        .contains(&queue.job_type.as_str())));
+        assert!(status
+            .task_queues
+            .iter()
+            .any(|queue| queue.job_type == "content_analysis_reconcile"));
+        assert!(status
+            .task_queues
+            .iter()
+            .any(|queue| queue.job_type == "auto_tagging"));
+        assert_eq!(
+            sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM ai_queue_controls")
+                .fetch_one(&pool)
+                .await
+                .unwrap(),
+            0
+        );
+    }
+
+    #[tokio::test]
+    async fn model_force_continue_leaves_retired_theme_jobs_untouched() {
+        use axum::http::StatusCode;
+
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        crate::database::run_sqlite_migrations(&pool).await.unwrap();
+        let mut settings = crate::models::AISettings::default();
+        settings
+            .profiles
+            .push(crate::models::AIConnectionProfile::default_profile());
+        crate::services::save_ai_settings(&pool, settings.clone())
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO ai_provider_states (provider, model, blocked_until) VALUES (?, ?, datetime('now', '+1 hour'))")
+            .bind(&settings.connection.provider).bind(super::provider_state_model(&settings)).execute(&pool).await.unwrap();
+        for job_type in [
+            "content_analysis_synthesize",
+            "content_analysis_canonicalize",
+            "auto_tagging",
+        ] {
+            sqlx::query("INSERT INTO ai_processing_queue (id, job_type, status, next_run_at, last_error)
+                VALUES (?, ?, 'pending', '2099-01-01 00:00:00', 'waiting for AI model availability until later')")
+                .bind(job_type).bind(job_type).execute(&pool).await.unwrap();
+        }
+        assert_eq!(
+            AIHandler::force_continue_ai_model(State(pool.clone()), Path("default".to_string()))
+                .await
+                .unwrap(),
+            StatusCode::NO_CONTENT
+        );
+        for job_type in [
+            "content_analysis_synthesize",
+            "content_analysis_canonicalize",
+        ] {
+            let state: (String, String) = sqlx::query_as(
+                "SELECT next_run_at, last_error FROM ai_processing_queue WHERE id = ?",
+            )
+            .bind(job_type)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+            assert_eq!(
+                state,
+                (
+                    "2099-01-01 00:00:00".to_string(),
+                    "waiting for AI model availability until later".to_string()
+                )
+            );
+        }
+        let active: (String, Option<String>) = sqlx::query_as(
+            "SELECT next_run_at, last_error FROM ai_processing_queue WHERE id = 'auto_tagging'",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_ne!(active.0, "2099-01-01 00:00:00");
+        assert!(active.1.is_none());
     }
 
     #[test]

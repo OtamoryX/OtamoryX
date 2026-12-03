@@ -21,7 +21,7 @@ fn provider_request_context_groups_attempts_and_separates_requests() {
     let context = AIRequestContext {
         task_id: "task-123".to_string(),
         attempt_id: "attempt-456".to_string(),
-        job_type: "content_analysis_synthesize".to_string(),
+        job_type: "auto_tagging".to_string(),
     };
     let first = apply_request_context(
         reqwest::Client::new().post("http://localhost/v1/chat/completions"),
@@ -38,10 +38,7 @@ fn provider_request_context_groups_attempts_and_separates_requests() {
 
     assert_eq!(first.headers()["x-otamoryx-task-id"], "task-123");
     assert_eq!(first.headers()["x-otamoryx-attempt-id"], "attempt-456");
-    assert_eq!(
-        first.headers()["x-otamoryx-job-type"],
-        "content_analysis_synthesize"
-    );
+    assert_eq!(first.headers()["x-otamoryx-job-type"], "auto_tagging");
     assert_ne!(
         first.headers()["x-otamoryx-request-id"],
         second.headers()["x-otamoryx-request-id"]
