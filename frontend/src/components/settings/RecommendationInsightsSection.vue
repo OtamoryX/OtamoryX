@@ -91,10 +91,13 @@
               </p>
               <p class="mt-1 text-xs text-[var(--text-tertiary)]">
                 {{
-                  t("recommendationInsights.metrics.effectiveReadDeletionStages", {
-                    deleted: metrics.overall.manualDeletesAfterEffectiveRead,
-                    notDeleted: metrics.overall.effectiveReadsNotDeleted,
-                  })
+                  t(
+                    "recommendationInsights.metrics.effectiveReadDeletionStages",
+                    {
+                      deleted: metrics.overall.manualDeletesAfterEffectiveRead,
+                      notDeleted: metrics.overall.effectiveReadsNotDeleted,
+                    },
+                  )
                 }}
               </p>
             </div>
@@ -131,7 +134,9 @@
             </div>
             <div class="py-4 sm:px-4 sm:last:pr-0">
               <dt class="text-xs text-[var(--text-secondary)]">
-                {{ t("recommendationInsights.metrics.manualDeletesPer100Visible") }}
+                {{
+                  t("recommendationInsights.metrics.manualDeletesPer100Visible")
+                }}
               </dt>
               <dd
                 class="mt-1 text-2xl font-semibold text-[var(--text-primary)]"
@@ -156,7 +161,10 @@
           </dl>
 
           <p
-            v-if="metrics.overall.openedWithoutVisibility || metrics.overall.manualDeletesWithoutVisibility"
+            v-if="
+              metrics.overall.openedWithoutVisibility ||
+              metrics.overall.manualDeletesWithoutVisibility
+            "
             class="mt-3 text-xs text-[var(--text-tertiary)]"
           >
             {{
@@ -237,7 +245,9 @@
                   {{ metrics.topics.visibleTopicCount }} /
                   {{ metrics.topics.candidateTopicCount }}
                 </template>
-                <template v-else>{{ t("recommendationInsights.metrics.noSample") }}</template>
+                <template v-else>{{
+                  t("recommendationInsights.metrics.noSample")
+                }}</template>
               </dd>
               <p class="mt-1 text-xs text-[var(--text-tertiary)]">
                 {{ t("recommendationInsights.topics.exposedDetail") }}
@@ -331,22 +341,35 @@
         {{ t("recommendationInsights.empty.rules") }}
       </p>
       <div v-else class="mt-6 space-y-7">
-        <section
+        <component
+          :is="group.impact === 'none' ? 'details' : 'section'"
           v-for="group in ruleGroups"
-          :key="group.status"
-          :aria-labelledby="`preference-rules-${group.status}`"
-          :data-rule-status="group.status"
+          :key="group.impact"
+          :aria-labelledby="`preference-rules-${group.impact}`"
+          :data-rule-impact="group.impact"
         >
-          <h3
-            :id="`preference-rules-${group.status}`"
-            class="mb-2 flex items-baseline gap-2 text-sm font-medium text-[var(--text-primary)]"
+          <component
+            :is="group.impact === 'none' ? 'summary' : 'h3'"
+            :id="`preference-rules-${group.impact}`"
+            class="mb-2 text-sm font-medium text-[var(--text-primary)]"
+            :class="
+              group.impact === 'none'
+                ? 'cursor-pointer rounded-sm focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[var(--accent)]'
+                : ''
+            "
           >
-            {{ t(`recommendationInsights.statuses.${group.status}`) }}
+            {{ t(`recommendationInsights.impacts.${group.impact}`) }}
             <span
               class="text-xs font-normal tabular-nums text-[var(--text-secondary)]"
               >{{ group.rules.length }}</span
             >
-          </h3>
+          </component>
+          <p
+            v-if="group.impact !== 'formal' && (group.impact !== 'paused' || group.rules.some(rule => rule.source === 'learned_cold_start'))"
+            class="mb-3 text-xs text-[var(--text-secondary)]"
+          >
+            {{ t(`recommendationInsights.rules.${group.impact}Explanation`) }}
+          </p>
           <div
             class="divide-y divide-[var(--border)] border-y border-[var(--border)]"
           >
@@ -362,22 +385,22 @@
                     class="text-sm font-medium text-[var(--text-primary)]"
                     >{{ displayRuleName(rule) }}</span
                   >
-                  <span class="text-xs text-[var(--text-secondary)]">{{
-                    actionLabel(rule.action)
-                  }}</span>
                   <span
-                    v-if="rule.autoPaused"
+                    v-if="rule.effectiveAction"
                     class="text-xs text-[var(--text-secondary)]"
-                    >{{ t("recommendationInsights.statuses.autoPaused") }}</span
+                    >{{ actionLabel(rule.effectiveAction) }}</span
                   >
                 </div>
                 <p class="mt-1 text-xs text-[var(--text-secondary)]">
-                  {{ describeConditions(rule.conditions) }} ·
-                  {{
-                    t("recommendationInsights.rules.threshold", {
-                      value: formatPercent(rule.confidenceThreshold),
-                    })
-                  }}
+                  {{ t(`recommendationInsights.reasons.${rule.impactReason}`) }}
+                  <template v-if="rule.source !== 'learned_cold_start'">
+                    · {{ describeConditions(rule.conditions) }} ·
+                    {{
+                      t("recommendationInsights.rules.threshold", {
+                        value: formatPercent(rule.confidenceThreshold),
+                      })
+                    }}
+                  </template>
                 </p>
               </div>
               <button
@@ -398,7 +421,7 @@
               </button>
             </div>
           </div>
-        </section>
+        </component>
       </div>
       <p
         v-if="ruleMutation.isPending.value"
@@ -437,7 +460,7 @@ import {
 } from "@/utils/api";
 import type {
   PreferenceRule,
-  PreferenceRuleStatus,
+  PreferenceRuleImpact,
   RandomRecommendationMetric,
 } from "@/types/api";
 
@@ -475,17 +498,18 @@ const ruleMutation = useMutation({
 
 const metrics = computed(() => metricsQuery.data.value);
 const rules = computed(() => rulesQuery.data.value ?? []);
-const ruleGroupOrder: PreferenceRuleStatus[] = [
-  "active",
-  "observing",
+const ruleGroupOrder: PreferenceRuleImpact[] = [
+  "formal",
+  "soft",
+  "related",
   "paused",
-  "inactive",
+  "none",
 ];
 const ruleGroups = computed(() =>
   ruleGroupOrder
-    .map((status) => ({
-      status,
-      rules: rules.value.filter((rule) => rule.status === status),
+    .map((impact) => ({
+      impact,
+      rules: rules.value.filter((rule) => rule.impact === impact),
     }))
     .filter((group) => group.rules.length > 0),
 );
@@ -548,9 +572,7 @@ const displayRuleName = (rule: PreferenceRule) => {
   const condition = parsedName
     ? describeCondition(parsedNameToCondition(parsedName))
     : describeConditions(rule.conditions);
-  return t("recommendationInsights.rules.learnedName", {
-    condition: condition || t("recommendationInsights.conditions.content"),
-  });
+  return condition || t("recommendationInsights.conditions.content");
 };
 
 const parsedNameToCondition = (parsed: ParsedPreferenceRule) =>
@@ -571,7 +593,8 @@ const canToggleRule = (rule: PreferenceRule) =>
   rule.userId === authStore.user?.id &&
   rule.ownerRole !== "system" &&
   !rule.autoPaused &&
-  (rule.status === "active" || rule.status === "paused");
+  (rule.status === "active" || rule.status === "paused") &&
+  (rule.impact === "formal" || rule.impact === "paused");
 
 const toggleRule = (rule: PreferenceRule) => {
   ruleMutation.mutate({ rule, enabled: !rule.enabled });

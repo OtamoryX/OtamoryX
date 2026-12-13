@@ -1,8 +1,7 @@
 export default {
   recommendationInsights: {
     title: "推荐洞察",
-    description:
-      "统计“随机精选”下发、可见和后续行为。比例只用可见卡片。",
+    description: "统计“随机精选”下发、可见和后续行为。比例只用可见卡片。",
     period: "{days} 天",
     aria: {
       period: "统计周期",
@@ -23,7 +22,8 @@ export default {
     metrics: {
       effectiveReadRate: "有效阅读率",
       effectiveReadSummary: "{effectiveReads} 次有效阅读 / {opened} 次打开",
-      effectiveReadDeletionStages: "有效阅读后删 {deleted} 本 / 截至统计未删 {notDeleted} 本",
+      effectiveReadDeletionStages:
+        "有效阅读后删 {deleted} 本 / 截至统计未删 {notDeleted} 本",
       opened: "已打开",
       servedVisible: "下发 {served} 本 / 可见 {visible} 本",
       quickExits: "快速退出",
@@ -64,10 +64,13 @@ export default {
     },
     rules: {
       title: "偏好规则",
-      description:
-        "你创建或系统学习出的规则会影响后续随机精选；系统级规则只读。",
+      description: "按当前实际推荐作用分组；系统级规则只读。",
       threshold: "置信度阈值 {value}",
-      learnedName: "系统学习：{condition}",
+      softExplanation:
+        "只对尚未明确偏好的候选内容小幅调整出现机会，不会变成强偏好。",
+      noneExplanation: "这些学习记录目前不参与推荐；其他偏好仍可能影响结果。",
+      relatedExplanation: "作为标签关联推荐的线索，不直接判定你喜欢或不喜欢。",
+      pausedExplanation: "系统学习的规则当前未启用；后续阅读或喜欢产生的新证据可能使其重新启用。",
       pause: "暂停此规则",
       enable: "启用此规则",
       updating: "正在更新规则…",
@@ -78,12 +81,24 @@ export default {
       downrank: "降低推荐",
       autoDelete: "自动清理",
     },
-    statuses: {
-      autoPaused: "因纠正反馈自动暂停",
-      active: "生效中",
-      observing: "观察中",
-      paused: "用户暂停",
-      inactive: "未生效",
+    impacts: {
+      formal: "正在影响推荐",
+      soft: "小幅调整推荐",
+      related: "用于关联推荐",
+      paused: "已暂停",
+      none: "暂不参与推荐",
+    },
+    reasons: {
+      qualified_evidence: "当前阅读证据已支持这项偏好。",
+      limited_evidence: "已有少量一致的阅读反馈。",
+      insufficient_evidence: "当前证据不足，继续积累阅读反馈。",
+      missing_evidence: "尚无可用于排序的当前证据。",
+      stale_evidence: "喜欢或标签已变化，等待更新证据。",
+      ineligible_evidence: "当前证据不用于偏好排序。",
+      user_paused: "这条规则当前未启用。",
+      related_seed: "用于寻找标签相近的内容，不直接提高或降低本条偏好排序。",
+      auto_paused: "因纠正反馈自动暂停这条规则。",
+      manual_rule: "按设置的条件和阈值处理匹配内容。",
     },
     conditions: {
       all: " 且 ",

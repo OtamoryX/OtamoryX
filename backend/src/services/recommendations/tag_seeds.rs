@@ -3,7 +3,7 @@
 use anyhow::Result;
 use serde_json::Value;
 use sqlx::{Pool, Row, Sqlite};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use crate::services::preferences::learning::{condition_feature_key, condition_is_ordinary_tag};
 use crate::services::recommendations::namespace_policy::load_metadata_namespace_set;
@@ -37,52 +37,20 @@ pub async fn positive_tag_seeds(
     .await?;
     let mut identities = HashMap::new();
     for row in rows {
-        if !evidence_is_current(
-            Some(row.get::<String, _>("evidence_json").as_str()),
-            &snapshot,
-        ) {
-            continue;
-        }
-        if row.get::<Option<String>, _>("feature_kind").as_deref() != Some("binary") {
-            continue;
-        }
         let Ok(condition) = serde_json::from_str::<Value>(&row.get::<String, _>("conditions_json"))
         else {
             continue;
         };
-        if !condition_is_ordinary_tag(&condition, &metadata) {
-            continue;
-        }
-        let Some(key) = condition_feature_key(&condition) else {
+        let Some(strength) = candidate_tag_seed_strength(&row, &condition, &metadata, &snapshot)
+        else {
             continue;
         };
-        let Some(identity) = key.strip_prefix("tag:") else {
+        let Some(identity) =
+            condition_feature_key(&condition).and_then(|key| key.strip_prefix("tag:"))
+        else {
             continue;
         };
-        let positive_support = row.get::<i64, _>("positive_support").max(0) as f64;
-        let negative_support = row.get::<i64, _>("negative_support").max(0) as f64;
-        let evidence_mass = positive_support + negative_support;
-        if evidence_mass <= 0.0 {
-            continue;
-        }
-        let evidence: Value = serde_json::from_str(row.get::<String, _>("evidence_json").as_str())
-            .unwrap_or_else(|_| Value::Object(Default::default()));
-        let Some(candidate_net) = evidence.get("candidateNet").and_then(Value::as_f64) else {
-            continue;
-        };
-        let Some(baseline_net) = evidence.get("baselineNet").and_then(Value::as_f64) else {
-            continue;
-        };
-        if !candidate_net.is_finite() || !baseline_net.is_finite() {
-            continue;
-        }
-        let strength = continuous_tag_seed_strength(
-            positive_support,
-            negative_support,
-            candidate_net,
-            baseline_net,
-        );
-        if strength > 0.0 {
+        {
             identities
                 .entry(identity.to_ascii_lowercase())
                 .and_modify(|value: &mut f64| *value = value.max(strength))
@@ -97,6 +65,37 @@ pub async fn positive_tag_seeds(
             .or_insert(strength);
     }
     Ok(seeds)
+}
+
+/// Exact shared read-side qualification for a learner candidate's related-tag seed.
+pub(crate) fn candidate_tag_seed_strength(
+    row: &sqlx::sqlite::SqliteRow,
+    condition: &Value,
+    metadata: &HashSet<String>,
+    snapshot: &Value,
+) -> Option<f64> {
+    if !evidence_is_current(
+        row.get::<Option<String>, _>("evidence_json").as_deref(),
+        snapshot,
+    ) || row.get::<Option<String>, _>("feature_kind").as_deref() != Some("binary")
+        || !condition_is_ordinary_tag(condition, metadata)
+    {
+        return None;
+    }
+    let positive = row.get::<i64, _>("positive_support").max(0) as f64;
+    let negative = row.get::<i64, _>("negative_support").max(0) as f64;
+    if positive + negative <= 0.0 {
+        return None;
+    }
+    let evidence: Value =
+        serde_json::from_str(row.get::<String, _>("evidence_json").as_str()).ok()?;
+    let net = evidence.get("candidateNet")?.as_f64()?;
+    let baseline = evidence.get("baselineNet")?.as_f64()?;
+    if !net.is_finite() || !baseline.is_finite() {
+        return None;
+    }
+    let strength = continuous_tag_seed_strength(positive, negative, net, baseline);
+    (strength > 0.0).then_some(strength)
 }
 
 /// One current state per independent archive, not one vote per event. Reuses the existing seed

@@ -318,6 +318,8 @@ export type PreferenceRuleStatus =
   | "paused"
   | "inactive";
 
+export type PreferenceRuleImpact = "formal" | "soft" | "related" | "none" | "paused";
+
 export interface PreferenceRule {
   id: string;
   userId: string;
@@ -333,6 +335,10 @@ export interface PreferenceRule {
   autoPaused: boolean;
   source: string;
   status: PreferenceRuleStatus;
+  impact: PreferenceRuleImpact;
+  effectiveAction: "keep" | "downrank" | "auto_delete" | string | null;
+  impactReason: string;
+  softLift: number | null;
 }
 
 export interface TrashEntry {

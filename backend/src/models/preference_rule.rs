@@ -28,6 +28,21 @@ pub struct PreferenceRule {
     pub source: String,
     /// Read-side lifecycle derived from rule controls and current candidate evidence.
     pub status: PreferenceRuleStatus,
+    /// Current direct sorting eligibility, not the learner's internal lifecycle.
+    pub impact: PreferenceRuleImpact,
+    pub effective_action: Option<String>,
+    pub impact_reason: String,
+    pub soft_lift: Option<f64>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PreferenceRuleImpact {
+    Formal,
+    Soft,
+    Related,
+    None,
+    Paused,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

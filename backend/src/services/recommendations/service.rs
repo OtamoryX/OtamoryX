@@ -17,9 +17,8 @@ use crate::services::archive::query::{
 };
 use crate::services::content_profile::{ContentProfileService, CONTENT_PROFILE_VERSION};
 use crate::services::load_ai_settings;
-use crate::services::preferences::learning::{
-    condition_is_ordinary_tag, observing_soft_lift, profile_condition_matches,
-};
+use crate::services::preferences::impact::current_observing_soft_lift;
+use crate::services::preferences::learning::profile_condition_matches;
 use crate::services::recommendations::namespace_policy::load_metadata_namespace_set;
 use crate::services::recommendations::tag_cooccurrence::expand_tag_cooccurrence_ids;
 use crate::services::recommendations::tag_seeds;
@@ -1212,7 +1211,8 @@ impl RandomService {
                     informative_result_count, positive_support, negative_support, lift, evidence_json
              FROM preference_rule_candidates
              WHERE user_id = ? AND source = 'cold_start_v1'
-               AND status = 'observing' AND evidence_state = 'observing'",
+               AND status = 'observing' AND evidence_state = 'observing'
+             ORDER BY updated_at DESC, id DESC",
         )
         .bind(user_id)
         .fetch_all(self.query_service.db())
@@ -1291,36 +1291,20 @@ impl RandomService {
                     }
                     if let Some(metadata_namespaces) = metadata_namespaces.as_ref() {
                         for candidate in &observing_candidates {
-                            if !tag_seeds::evidence_is_current(
-                                Some(candidate.get::<String, _>("evidence_json").as_str()),
-                                &like_snapshot,
-                            ) {
-                                continue;
-                            }
-                            if candidate
-                                .get::<Option<String>, _>("feature_kind")
-                                .as_deref()
-                                != Some("binary")
-                            {
-                                continue;
-                            }
                             let condition: Value = match serde_json::from_str(
                                 candidate.get::<String, _>("conditions_json").as_str(),
                             ) {
                                 Ok(condition) => condition,
                                 Err(_) => continue,
                             };
-                            if !condition_is_ordinary_tag(&condition, metadata_namespaces)
-                                || !profile_condition_matches(&condition, &profile)
-                            {
+                            if !profile_condition_matches(&condition, &profile) {
                                 continue;
                             }
-                            let Some(soft_lift) = observing_soft_lift(
-                                candidate.get("unique_archive_count"),
-                                candidate.get("informative_result_count"),
-                                candidate.get("positive_support"),
-                                candidate.get("negative_support"),
-                                candidate.get("lift"),
+                            let Some(soft_lift) = current_observing_soft_lift(
+                                candidate,
+                                &condition,
+                                metadata_namespaces,
+                                &like_snapshot,
                             ) else {
                                 continue;
                             };

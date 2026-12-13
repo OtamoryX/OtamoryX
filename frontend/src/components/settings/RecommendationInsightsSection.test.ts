@@ -40,13 +40,25 @@ const rule = (
   autoPaused: false,
   source: "learned_cold_start",
   status: "active",
+  impact: "formal",
+  effectiveAction: "keep",
+  impactReason: "qualified_evidence",
+  softLift: null,
   ...overrides,
 });
 
 const mounted: Array<ReturnType<typeof mount>> = [];
 const clients: QueryClient[] = [];
-async function render(rules: PreferenceRule[], locale = "en-US") {
-  vi.mocked(getPreferenceRules).mockResolvedValue(rules);
+async function render(
+  rules: PreferenceRule[],
+  locale = "en-US",
+  loading = false,
+) {
+  if (loading)
+    vi.mocked(getPreferenceRules).mockImplementation(
+      () => new Promise(() => {}),
+    );
+  else vi.mocked(getPreferenceRules).mockResolvedValue(rules);
   const pinia = createPinia();
   setActivePinia(pinia);
   useAuthStore().$patch({
@@ -88,34 +100,130 @@ afterEach(() => {
   clients.splice(0).forEach((client) => client.clear());
 });
 
-describe("preference rule identity and lifecycle groups", () => {
-  it("shows nonempty groups in lifecycle order with accurate counts, independent of enabled", async () => {
+describe("preference rule identity and current impact groups", () => {
+  it("groups by actual impact, shows counts and collapses unused preferences by default", async () => {
     const wrapper = await render([
-      rule("inactive", { status: "inactive" }),
-      rule("paused", { status: "paused", enabled: false }),
-      rule("observing-disabled", { status: "observing", enabled: false }),
-      rule("active"),
-      rule("observing-enabled", { status: "observing", enabled: true }),
+      rule("unused", {
+        status: "observing",
+        impact: "none",
+        effectiveAction: null,
+        impactReason: "insufficient_evidence",
+      }),
+      rule("paused", {
+        status: "paused",
+        enabled: false,
+        impact: "paused",
+        effectiveAction: null,
+        impactReason: "user_paused",
+      }),
+      rule("soft-disabled", {
+        status: "observing",
+        enabled: false,
+        impact: "soft",
+        softLift: 0.1,
+        impactReason: "limited_evidence",
+      }),
+      rule("formal"),
+      rule("soft-enabled", {
+        status: "observing",
+        impact: "soft",
+        softLift: 0.1,
+        impactReason: "limited_evidence",
+      }),
     ]);
-    const groups = wrapper.findAll("[data-rule-status]");
-    expect(groups.map((group) => group.attributes("data-rule-status"))).toEqual(
-      ["active", "observing", "paused", "inactive"],
+    const groups = wrapper.findAll("[data-rule-impact]");
+    expect(groups.map((group) => group.attributes("data-rule-impact"))).toEqual(
+      ["formal", "soft", "paused", "none"],
     );
-    expect(groups.map((group) => group.find("h3").text())).toEqual([
-      "Active 1",
-      "Observing 2",
-      "User-paused 1",
-      "Inactive 1",
+    expect(groups.map((group) => group.find("h3, summary").text())).toEqual([
+      "Influencing recommendations 1",
+      "Small recommendation adjustments 2",
+      "Paused 1",
+      "Not participating now 1",
     ]);
     expect(
       groups.map((group) => group.findAll("[data-preference-rule]").length),
     ).toEqual([1, 2, 1, 1]);
     expect(groups[1]!.findAll("button")).toHaveLength(0);
     expect(groups[3]!.findAll("button")).toHaveLength(0);
+    const disclosure = wrapper.find("details");
+    expect((disclosure.element as HTMLDetailsElement).open).toBe(false);
+    // jsdom does not implement summary's default action, so exercise native open state.
+    (disclosure.element as HTMLDetailsElement).open = true;
+    await disclosure.trigger("toggle");
+    expect((disclosure.element as HTMLDetailsElement).open).toBe(true);
+    expect(disclosure.text()).toContain(
+      "other preferences may still affect recommendations",
+    );
+  });
+
+  it("does not imply that manual paused rules reactivate through learning", async () => {
+    const wrapper = await render([rule("manual-paused", {
+      source: "manual", enabled: false, status: "paused", impact: "paused",
+      effectiveAction: null, impactReason: "user_paused",
+    })]);
+    expect(wrapper.text()).not.toContain("automatic reactivation");
+    expect(wrapper.text()).toContain("This rule is currently disabled");
+  });
+
+  it("shows related-tag participation without claiming a direct preference", async () => {
+    const wrapper = await render([rule("related", {
+      status: "observing", impact: "related", effectiveAction: null,
+      impactReason: "related_seed", enabled: false,
+    })]);
+    const group = wrapper.get('[data-rule-impact="related"]');
+    expect(group.find("h3").text()).toBe("Used for related recommendations 1");
+    expect(group.text()).toContain("not a direct like or dislike judgment");
+    expect(group.findAll("button")).toHaveLength(0);
+    expect(group.text()).not.toContain("Recommend more");
+    expect(group.text()).not.toContain("Confidence threshold");
   });
 
   it.each(["en-US", "zh-CN"])(
-    "retains namespace and colon names in titles and details (%s)",
+    "never shows historical learned action or confidence for unused rows (%s)",
+    async (locale) => {
+      const wrapper = await render(
+        [
+          rule("unused", {
+            status: "observing",
+            impact: "none",
+            effectiveAction: null,
+            impactReason: "insufficient_evidence",
+            action: "auto_delete",
+            confidenceThreshold: 0.99,
+          }),
+          rule("soft", {
+            status: "observing",
+            impact: "soft",
+            effectiveAction: "downrank",
+            impactReason: "limited_evidence",
+            action: "keep",
+            confidenceThreshold: 1,
+            softLift: -0.12,
+          }),
+        ],
+        locale,
+      );
+      const unused = wrapper.find(
+        "[data-rule-impact='none'] [data-preference-rule]",
+      );
+      const soft = wrapper.find(
+        "[data-rule-impact='soft'] [data-preference-rule]",
+      );
+      const messages =
+        locale === "zh-CN"
+          ? zhCN.recommendationInsights
+          : enUS.recommendationInsights;
+      expect(unused.text()).not.toContain(messages.actions.autoDelete);
+      expect(unused.text()).not.toContain("99%");
+      expect(soft.text()).toContain(messages.actions.downrank);
+      expect(soft.text()).not.toContain(messages.actions.keep);
+      expect(soft.text()).not.toContain("100%");
+    },
+  );
+
+  it.each(["en-US", "zh-CN"])(
+    "retains namespace and colon names once without duplicate conditions (%s)",
     async (locale) => {
       const wrapper = await render(
         [
@@ -145,24 +253,35 @@ describe("preference rule identity and lifecycle groups", () => {
         "general · sample:chapter",
       ].entries()) {
         expect(rows[index]!.find("span").text()).toContain(label);
-        expect(rows[index]!.find("p").text()).toContain(label);
+        expect(rows[index]!.find("p").text()).not.toContain(label);
       }
-      expect(wrapper.findAll("[data-rule-status]")).toHaveLength(1);
+      expect(wrapper.findAll("[data-rule-impact]")).toHaveLength(1);
     },
   );
 
   it("keeps system, auto-paused and other-user rules read-only", async () => {
     const wrapper = await render([
       rule("system", { ownerRole: "system" }),
-      rule("auto", { status: "inactive", autoPaused: true, enabled: false }),
+      rule("auto", {
+        status: "inactive",
+        impact: "paused",
+        effectiveAction: null,
+        impactReason: "auto_paused",
+        autoPaused: true,
+        enabled: false,
+      }),
       rule("other", { userId: "user-2" }),
-      rule("manual", { source: "manual" }),
+      rule("manual", {
+        source: "manual",
+        impactReason: "manual_rule",
+        confidenceThreshold: 0.85,
+      }),
     ]);
     expect(wrapper.findAll("[data-preference-rule] button")).toHaveLength(1);
-    expect(wrapper.text()).toContain("Auto-paused after corrections");
-    expect(wrapper.find("[data-rule-status='inactive']").text()).not.toContain(
-      "User-paused",
+    expect(wrapper.text()).toContain(
+      "This rule was paused after correction feedback.",
     );
+    expect(wrapper.text()).toContain("Confidence threshold 85%");
   });
 
   it("uses eligible/manual controls and shows pending and failure feedback", async () => {
@@ -174,7 +293,13 @@ describe("preference rule identity and lifecycle groups", () => {
         }),
     );
     const wrapper = await render([
-      rule("eligible-paused", { enabled: false, status: "paused" }),
+      rule("eligible-paused", {
+        enabled: false,
+        status: "paused",
+        impact: "paused",
+        effectiveAction: null,
+        impactReason: "user_paused",
+      }),
     ]);
     const button = wrapper.find("[data-preference-rule] button");
     expect(button.attributes("aria-label")).toContain("Enable this rule:");
@@ -195,9 +320,18 @@ describe("preference rule identity and lifecycle groups", () => {
     expect(button.attributes("disabled")).toBeUndefined();
   });
 
+  it("keeps loading preferences distinct from an empty result", async () => {
+    const wrapper = await render([], "en-US", true);
+    expect(wrapper.findAll("[data-rule-impact]")).toHaveLength(0);
+    expect(wrapper.text()).not.toContain(
+      enUS.recommendationInsights.empty.rules,
+    );
+    expect(wrapper.find(".animate-pulse").exists()).toBe(true);
+  });
+
   it("preserves empty, fetch error and reload behavior", async () => {
     const wrapper = await render([]);
-    expect(wrapper.findAll("[data-rule-status]")).toHaveLength(0);
+    expect(wrapper.findAll("[data-rule-impact]")).toHaveLength(0);
     expect(wrapper.text()).toContain(enUS.recommendationInsights.empty.rules);
     vi.mocked(getPreferenceRules).mockRejectedValue(
       new Error("sample fetch failure"),

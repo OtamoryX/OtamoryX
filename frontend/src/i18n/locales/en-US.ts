@@ -67,9 +67,14 @@ export default {
     rules: {
       title: "Preference rules",
       description:
-        "Rules you create or the system learns affect future Random picks; system rules are read-only.",
+        "Grouped by their current recommendation effect; system rules are read-only.",
       threshold: "Confidence threshold {value}",
-      learnedName: "Learned preference: {condition}",
+      softExplanation:
+        "Only nudges content with no established preference; it does not create a strong preference.",
+      noneExplanation:
+        "These learning records do not currently participate; other preferences may still affect recommendations.",
+      relatedExplanation: "A clue for related-tag recommendations, not a direct like or dislike judgment.",
+      pausedExplanation: "Learned rules are currently disabled. New reading or like evidence may cause their automatic reactivation.",
       pause: "Pause this rule",
       enable: "Enable this rule",
       updating: "Updating rule…",
@@ -80,12 +85,26 @@ export default {
       downrank: "Recommend less",
       autoDelete: "Automatic cleanup",
     },
-    statuses: {
-      autoPaused: "Auto-paused after corrections",
-      active: "Active",
-      observing: "Observing",
-      paused: "User-paused",
-      inactive: "Inactive",
+    impacts: {
+      formal: "Influencing recommendations",
+      soft: "Small recommendation adjustments",
+      related: "Used for related recommendations",
+      paused: "Paused",
+      none: "Not participating now",
+    },
+    reasons: {
+      qualified_evidence: "Current reading evidence supports this preference.",
+      limited_evidence: "A few reading signals agree on this direction.",
+      insufficient_evidence: "More reading evidence is needed.",
+      missing_evidence: "No current evidence is available for sorting.",
+      stale_evidence: "Likes or tags changed; waiting for updated evidence.",
+      ineligible_evidence:
+        "Current evidence is not used for preference sorting.",
+      user_paused: "This rule is currently disabled.",
+      related_seed: "Helps find content with related tags without directly ranking this preference higher or lower.",
+      auto_paused: "This rule was paused after correction feedback.",
+      manual_rule:
+        "Uses the configured conditions and threshold for matching content.",
     },
     conditions: {
       all: " and ",

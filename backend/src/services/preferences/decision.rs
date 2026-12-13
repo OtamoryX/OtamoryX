@@ -10,7 +10,7 @@ use uuid::Uuid;
 
 use crate::models::{
     AutoDeleteDecision, ContentAnalysisResult, PreferenceRule, PreferenceRuleEvaluation,
-    PreferenceRuleInput, PreferenceRuleStatus, PreferenceRuleVersionStats,
+    PreferenceRuleImpact, PreferenceRuleInput, PreferenceRuleStatus, PreferenceRuleVersionStats,
     PreferenceRuleVersionWindowStats,
 };
 use crate::services::{AutoDeleteResult, AutoDeleteService};
@@ -146,9 +146,12 @@ impl PreferenceDecisionService {
         let snapshot =
             crate::services::recommendations::tag_seeds::current_like_snapshot(&self.pool, user_id)
                 .await?;
-        rows.into_iter()
+        let mut rules = rows
+            .into_iter()
             .map(|row| rule_from_row_with_snapshot(row, Some(&snapshot)))
-            .collect()
+            .collect::<Result<Vec<_>>>()?;
+        self.qualify_impacts(user_id, &snapshot, &mut rules).await?;
+        Ok(rules)
     }
 
     pub async fn get_rule(&self, user_id: &str, id: &str) -> Result<Option<PreferenceRule>> {
@@ -163,7 +166,149 @@ impl PreferenceDecisionService {
         let snapshot =
             crate::services::recommendations::tag_seeds::current_like_snapshot(&self.pool, user_id)
                 .await?;
-        rule_from_row_with_snapshot(row, Some(&snapshot)).map(Some)
+        let mut rules = [rule_from_row_with_snapshot(row, Some(&snapshot))?];
+        self.qualify_impacts(user_id, &snapshot, &mut rules).await?;
+        Ok(rules.into_iter().next())
+    }
+
+    async fn qualify_impacts(
+        &self,
+        user_id: &str,
+        snapshot: &Value,
+        rules: &mut [PreferenceRule],
+    ) -> Result<()> {
+        use crate::services::recommendations::{
+            namespace_policy::load_metadata_namespace_set, tag_seeds::evidence_is_current,
+        };
+        // Load all current owner-scoped candidates: a stale preferred lifecycle row must not
+        // hide another candidate that recommendation scoring actually uses.
+        let candidates = sqlx::query("SELECT candidate.*, rule.id AS impact_rule_id, (COALESCE(candidate.feature_kind, '') = 'canonical_theme_observing' OR candidate.condition_key LIKE 'profile:%:theme:%') AS impact_canonical FROM preference_rule_candidates candidate JOIN preference_rules rule ON rule.user_id=candidate.user_id AND rule.conditions_json=candidate.conditions_json AND rule.source='learned_cold_start' WHERE candidate.user_id=? AND candidate.source='cold_start_v1' ORDER BY candidate.updated_at DESC, candidate.id DESC")
+            .bind(user_id).fetch_all(&self.pool).await?;
+        let metadata = load_metadata_namespace_set(&self.pool).await?;
+        for rule in rules {
+            if rule.source != "learned_cold_start" {
+                if rule.enabled && !rule.auto_paused {
+                    rule.impact = PreferenceRuleImpact::Formal;
+                    rule.effective_action = Some(rule.action.clone());
+                    rule.impact_reason = "manual_rule".into();
+                } else {
+                    rule.impact = PreferenceRuleImpact::Paused;
+                    rule.impact_reason = if rule.auto_paused {
+                        "auto_paused"
+                    } else {
+                        "user_paused"
+                    }
+                    .into();
+                }
+                continue;
+            }
+            // Learned rules belong only to their reader, even for a system-owned row.
+            if rule.user_id != user_id {
+                continue;
+            }
+            let matching = candidates
+                .iter()
+                .filter(|candidate| candidate.get::<String, _>("impact_rule_id") == rule.id)
+                .collect::<Vec<_>>();
+            let current = matching
+                .iter()
+                .copied()
+                .filter(|candidate| {
+                    evidence_is_current(
+                        candidate
+                            .get::<Option<String>, _>("evidence_json")
+                            .as_deref(),
+                        snapshot,
+                    )
+                })
+                .collect::<Vec<_>>();
+            let formal = current.iter().any(|candidate| {
+                candidate.get::<String, _>("status") == "promoted"
+                    && candidate.get::<String, _>("evidence_state") == "eligible"
+                    && candidate.get::<i64, _>("impact_canonical") == 0
+            });
+            if formal && rule.enabled && !rule.auto_paused {
+                rule.impact = PreferenceRuleImpact::Formal;
+                rule.effective_action = Some(rule.action.clone());
+                rule.impact_reason = "qualified_evidence".into();
+                continue;
+            }
+            // Scoring multiplies every qualifying candidate. Aggregate in stable order rather
+            // than choosing the lifecycle row or trusting a cached evidence.softLift value.
+            let lifts = current
+                .iter()
+                .filter(|candidate| {
+                    candidate.get::<String, _>("status") == "observing"
+                        && candidate.get::<String, _>("evidence_state") == "observing"
+                })
+                .filter_map(|candidate| {
+                    super::impact::current_observing_soft_lift(
+                        candidate,
+                        &rule.conditions,
+                        &metadata,
+                        snapshot,
+                    )
+                })
+                .collect::<Vec<_>>();
+            if !lifts.is_empty() {
+                let multiplier = lifts.iter().fold(1.0_f64, |value, lift| {
+                    (value * (1.0 + lift)).clamp(0.25, 4.0)
+                });
+                let lift = multiplier - 1.0;
+                if lift.abs() > f64::EPSILON {
+                    rule.impact = PreferenceRuleImpact::Soft;
+                    rule.effective_action =
+                        Some(if lift > 0.0 { "keep" } else { "downrank" }.into());
+                    rule.soft_lift = Some(lift);
+                    rule.impact_reason = "limited_evidence".into();
+                    continue;
+                }
+            }
+            if current.iter().any(|candidate| {
+                candidate.get::<String, _>("status") == "observing"
+                    && matches!(
+                        candidate.get::<String, _>("evidence_state").as_str(),
+                        "observing" | "insufficient_evidence"
+                    )
+                    && crate::services::recommendations::tag_seeds::candidate_tag_seed_strength(
+                        candidate,
+                        &rule.conditions,
+                        &metadata,
+                        snapshot,
+                    )
+                    .is_some()
+            }) {
+                rule.impact = PreferenceRuleImpact::Related;
+                rule.impact_reason = "related_seed".into();
+                continue;
+            }
+            if formal {
+                rule.impact = PreferenceRuleImpact::Paused;
+                rule.impact_reason = if rule.auto_paused {
+                    "auto_paused"
+                } else {
+                    "user_paused"
+                }
+                .into();
+            } else {
+                rule.impact_reason = if matching.is_empty() {
+                    "missing_evidence"
+                } else if current.is_empty() {
+                    "stale_evidence"
+                } else if current.iter().any(|candidate| {
+                    matches!(
+                        candidate.get::<String, _>("evidence_state").as_str(),
+                        "observing" | "insufficient_evidence"
+                    )
+                }) {
+                    "insufficient_evidence"
+                } else {
+                    "ineligible_evidence"
+                }
+                .into();
+            }
+        }
+        Ok(())
     }
 
     pub async fn evaluate_archive(
@@ -486,6 +631,10 @@ fn rule_from_row_with_snapshot(
         auto_paused,
         source,
         status,
+        impact: PreferenceRuleImpact::None,
+        effective_action: None,
+        impact_reason: "missing_evidence".into(),
+        soft_lift: None,
     })
 }
 
@@ -903,6 +1052,386 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn rule_impacts_use_current_sorting_qualification() {
+        use PreferenceRuleImpact::*;
+        let pool = rule_status_test_pool().await;
+        for (
+            id,
+            status,
+            evidence,
+            enabled,
+            auto_paused,
+            kind,
+            archives,
+            informative,
+            positive,
+            negative,
+            lift,
+            expected,
+        ) in [
+            (
+                "formal", "promoted", "eligible", true, false, "binary", 0, 0, 0, 0, 0.4, Formal,
+            ),
+            (
+                "disabled", "promoted", "eligible", false, false, "binary", 0, 0, 0, 0, 0.4, Paused,
+            ),
+            (
+                "auto", "promoted", "eligible", true, true, "binary", 0, 0, 0, 0, 0.4, Paused,
+            ),
+            (
+                "positive",
+                "observing",
+                "observing",
+                false,
+                true,
+                "binary",
+                3,
+                3,
+                2,
+                0,
+                0.5,
+                Soft,
+            ),
+            (
+                "negative",
+                "observing",
+                "observing",
+                true,
+                false,
+                "binary",
+                3,
+                3,
+                0,
+                2,
+                -0.5,
+                Soft,
+            ),
+            (
+                "numeric",
+                "observing",
+                "observing",
+                true,
+                false,
+                "numeric",
+                3,
+                3,
+                2,
+                0,
+                0.5,
+                None,
+            ),
+            (
+                "few-archives",
+                "observing",
+                "observing",
+                true,
+                false,
+                "binary",
+                2,
+                3,
+                2,
+                0,
+                0.5,
+                None,
+            ),
+            (
+                "few-results",
+                "observing",
+                "observing",
+                true,
+                false,
+                "binary",
+                3,
+                2,
+                2,
+                0,
+                0.5,
+                None,
+            ),
+            (
+                "few-positive",
+                "observing",
+                "observing",
+                true,
+                false,
+                "binary",
+                3,
+                3,
+                1,
+                2,
+                0.5,
+                None,
+            ),
+            (
+                "few-negative",
+                "observing",
+                "observing",
+                true,
+                false,
+                "binary",
+                3,
+                3,
+                2,
+                1,
+                -0.5,
+                None,
+            ),
+            (
+                "insufficient",
+                "observing",
+                "insufficient_evidence",
+                true,
+                false,
+                "binary",
+                3,
+                3,
+                2,
+                0,
+                0.5,
+                None,
+            ),
+            (
+                "retired", "promoted", "retired", true, false, "binary", 3, 3, 2, 0, 0.5, None,
+            ),
+            (
+                "theme",
+                "observing",
+                "observing",
+                true,
+                false,
+                "binary",
+                3,
+                3,
+                2,
+                0,
+                0.5,
+                None,
+            ),
+            (
+                "metadata",
+                "observing",
+                "observing",
+                true,
+                false,
+                "binary",
+                3,
+                3,
+                2,
+                0,
+                0.5,
+                None,
+            ),
+        ] {
+            let mut conditions = insert_status_rule(
+                &pool,
+                id,
+                "user-1",
+                "learned_cold_start",
+                enabled,
+                auto_paused,
+            )
+            .await;
+            if id == "theme" || id == "metadata" {
+                conditions = json!({"feature": if id == "theme" { "theme:sample" } else { "tag:artist:sample" }, "operator":"eq", "value":1}).to_string();
+                sqlx::query("UPDATE preference_rules SET conditions_json=? WHERE id=?")
+                    .bind(&conditions)
+                    .bind(id)
+                    .execute(&pool)
+                    .await
+                    .unwrap();
+            }
+            insert_status_candidate(
+                &pool,
+                id,
+                "user-1",
+                &conditions,
+                status,
+                evidence,
+                "cold_start_v1",
+            )
+            .await;
+            sqlx::query("UPDATE preference_rule_candidates SET feature_kind=?, unique_archive_count=?, informative_result_count=?, positive_support=?, negative_support=?, lift=?, evidence_json=? WHERE id=?")
+                .bind(kind).bind(archives).bind(informative).bind(positive).bind(negative).bind(lift)
+                .bind(json!({"softLift": if lift > 0.0 { -0.15 } else { 0.15 }}).to_string()).bind(id).execute(&pool).await.unwrap();
+            // Deliberately reverse the persisted action from current soft evidence.
+            sqlx::query(
+                "UPDATE preference_rules SET action=?, confidence_threshold=0.99 WHERE id=?",
+            )
+            .bind(if lift > 0.0 { "downrank" } else { "keep" })
+            .bind(id)
+            .execute(&pool)
+            .await
+            .unwrap();
+            let service = PreferenceDecisionService::new(pool.clone());
+            let rule = service.get_rule("user-1", id).await.unwrap().unwrap();
+            assert_eq!(rule.impact, expected, "{id}");
+            if expected == Soft {
+                assert_eq!(
+                    rule.effective_action.as_deref(),
+                    Some(if lift > 0.0 { "keep" } else { "downrank" }),
+                    "{id}"
+                );
+                assert!(rule.soft_lift.unwrap().abs() <= 0.15 + f64::EPSILON);
+            } else if expected != Formal {
+                assert!(rule.effective_action.is_none(), "{id}");
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn insufficient_positive_evidence_still_participates_as_related_seed() {
+        let pool = rule_status_test_pool().await;
+        let conditions = insert_status_rule(
+            &pool,
+            "related",
+            "user-1",
+            "learned_cold_start",
+            false,
+            false,
+        )
+        .await;
+        insert_status_candidate(
+            &pool,
+            "related",
+            "user-1",
+            &conditions,
+            "observing",
+            "insufficient_evidence",
+            "cold_start_v1",
+        )
+        .await;
+        sqlx::query("UPDATE preference_rule_candidates SET feature_kind='binary', positive_support=1, negative_support=0, evidence_json=? WHERE id='related'")
+            .bind(json!({"candidateNet":1.0,"baselineNet":0.0}).to_string()).execute(&pool).await.unwrap();
+        let rule = PreferenceDecisionService::new(pool.clone())
+            .get_rule("user-1", "related")
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(rule.impact, PreferenceRuleImpact::Related);
+        assert_eq!(rule.impact_reason, "related_seed");
+        assert!(rule.effective_action.is_none());
+        assert!(rule.soft_lift.is_none());
+    }
+
+    #[tokio::test]
+    async fn rule_impacts_scope_all_candidates_without_stale_preferred_row_or_duplicates() {
+        use PreferenceRuleImpact::*;
+        let pool = rule_status_test_pool().await;
+        let conditions =
+            insert_status_rule(&pool, "sample", "user-1", "learned_cold_start", true, false).await;
+        for (id, user, source, status, evidence) in [
+            ("other", "user-2", "cold_start_v1", "promoted", "eligible"),
+            ("legacy", "user-1", "legacy", "promoted", "eligible"),
+            (
+                "stale-preferred",
+                "user-1",
+                "cold_start_v1",
+                "promoted",
+                "eligible",
+            ),
+            (
+                "fresh-soft",
+                "user-1",
+                "cold_start_v1",
+                "observing",
+                "observing",
+            ),
+            (
+                "new-insufficient",
+                "user-1",
+                "cold_start_v1",
+                "observing",
+                "insufficient_evidence",
+            ),
+        ] {
+            insert_status_candidate(&pool, id, user, &conditions, status, evidence, source).await;
+        }
+        sqlx::query(
+            "UPDATE preference_rule_candidates SET evidence_json=? WHERE id='stale-preferred'",
+        )
+        .bind(json!({"explicitLikeSnapshot":"outdated"}).to_string())
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query("UPDATE preference_rule_candidates SET feature_kind='binary', unique_archive_count=3, informative_result_count=3, positive_support=2, lift=0.5 WHERE id='fresh-soft'")
+            .execute(&pool).await.unwrap();
+        let service = PreferenceDecisionService::new(pool.clone());
+        let rules = service.list_rules("user-1").await.unwrap();
+        assert_eq!(rules.len(), 1);
+        assert_eq!(rules[0].impact, Soft);
+        assert_eq!(rules[0].effective_action.as_deref(), Some("keep"));
+        insert_status_candidate(
+            &pool,
+            "second-soft",
+            "user-1",
+            &conditions,
+            "observing",
+            "observing",
+            "cold_start_v1",
+        )
+        .await;
+        sqlx::query("UPDATE preference_rule_candidates SET feature_kind='binary', unique_archive_count=3, informative_result_count=3, negative_support=2, lift=-0.25 WHERE id='second-soft'").execute(&pool).await.unwrap();
+        let combined = service.get_rule("user-1", "sample").await.unwrap().unwrap();
+        let expected_lift = (1.0
+            + super::super::learning::observing_soft_lift(3, 3, 2, 0, 0.5).unwrap())
+            * (1.0 + super::super::learning::observing_soft_lift(3, 3, 0, 2, -0.25).unwrap())
+            - 1.0;
+        assert_eq!(combined.impact, Soft);
+        assert!((combined.soft_lift.unwrap() - expected_lift).abs() < 1e-10);
+        assert_eq!(combined.effective_action.as_deref(), Some("keep"));
+        assert_eq!(service.list_rules("user-1").await.unwrap().len(), 1);
+        sqlx::query("DELETE FROM preference_rule_candidates WHERE id='second-soft'")
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert_eq!(
+            service
+                .get_rule("user-1", "sample")
+                .await
+                .unwrap()
+                .unwrap()
+                .impact,
+            Soft
+        );
+        assert!(service.list_rules("user-2").await.unwrap().is_empty());
+        sqlx::query("UPDATE preference_rule_candidates SET evidence_json=? WHERE id='fresh-soft'")
+            .bind(json!({"explicitLikeSnapshot":"outdated"}).to_string())
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert_eq!(
+            service
+                .get_rule("user-1", "sample")
+                .await
+                .unwrap()
+                .unwrap()
+                .impact,
+            None
+        );
+        sqlx::query("UPDATE preference_rule_candidates SET evidence_json='{}', status='promoted', evidence_state='eligible' WHERE id='fresh-soft'")
+            .execute(&pool).await.unwrap();
+        assert_eq!(
+            service
+                .get_rule("user-1", "sample")
+                .await
+                .unwrap()
+                .unwrap()
+                .impact,
+            Formal
+        );
+        sqlx::query("DELETE FROM preference_rule_candidates WHERE user_id='user-1' AND source='cold_start_v1'").execute(&pool).await.unwrap();
+        assert_eq!(
+            service
+                .get_rule("user-1", "sample")
+                .await
+                .unwrap()
+                .unwrap()
+                .impact,
+            None
+        );
+    }
+
+    #[tokio::test]
     async fn rule_status_uses_current_evidence_not_enabled_alone() {
         use PreferenceRuleStatus::*;
         let pool = rule_status_test_pool().await;
@@ -1108,14 +1637,23 @@ mod tests {
         ] {
             insert_status_rule(&pool, id, "user-1", source, enabled, auto_paused).await;
             let service = PreferenceDecisionService::new(pool.clone());
+            let fetched = service.get_rule("user-1", id).await.unwrap().unwrap();
+            assert_eq!(fetched.status, expected);
             assert_eq!(
-                service
-                    .get_rule("user-1", id)
-                    .await
-                    .unwrap()
-                    .unwrap()
-                    .status,
-                expected
+                fetched.impact,
+                if enabled && !auto_paused {
+                    PreferenceRuleImpact::Formal
+                } else {
+                    PreferenceRuleImpact::Paused
+                }
+            );
+            assert_eq!(
+                fetched.effective_action.as_deref(),
+                if enabled && !auto_paused {
+                    Some("keep")
+                } else {
+                    None
+                }
             );
         }
         sqlx::query("UPDATE preference_rules SET owner_role='system' WHERE id='system'")
