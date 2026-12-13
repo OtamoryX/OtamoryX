@@ -70,6 +70,8 @@ export default {
       learnedName: "系统学习：{condition}",
       pause: "暂停此规则",
       enable: "启用此规则",
+      updating: "正在更新规则…",
+      updateError: "规则更新失败，请重试。",
     },
     actions: {
       keep: "优先推荐",
@@ -77,9 +79,11 @@ export default {
       autoDelete: "自动清理",
     },
     statuses: {
-      autoPaused: "已自动暂停",
-      enabled: "生效中",
-      disabled: "暂未启用",
+      autoPaused: "因纠正反馈自动暂停",
+      active: "生效中",
+      observing: "观察中",
+      paused: "用户暂停",
+      inactive: "未生效",
     },
     conditions: {
       all: " 且 ",

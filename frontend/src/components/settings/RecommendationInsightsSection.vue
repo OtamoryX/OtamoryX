@@ -306,6 +306,7 @@
         <button
           type="button"
           :title="t('recommendationInsights.reload.rules')"
+          :aria-label="t('recommendationInsights.reload.rules')"
           class="rounded-md p-2 text-[var(--text-secondary)] hover:bg-[var(--bg-tertiary)] hover:text-[var(--text-primary)]"
           @click="rulesQuery.refetch()"
         >
@@ -315,7 +316,7 @@
 
       <div
         v-if="rulesQuery.isLoading.value"
-        class="mt-5 h-16 animate-pulse border-y border-[var(--border)] bg-[var(--bg-tertiary)]/60"
+        class="mt-5 h-16 animate-pulse border-y border-[var(--border)] bg-[var(--bg-tertiary)]/60 motion-reduce:animate-none"
       />
       <p
         v-else-if="rulesQuery.isError.value"
@@ -329,53 +330,90 @@
       >
         {{ t("recommendationInsights.empty.rules") }}
       </p>
-      <div
-        v-else
-        class="mt-5 divide-y divide-[var(--border)] border-y border-[var(--border)]"
-      >
-        <div
-          v-for="rule in rules"
-          :key="rule.id"
-          class="flex items-start justify-between gap-4 py-4"
+      <div v-else class="mt-6 space-y-7">
+        <section
+          v-for="group in ruleGroups"
+          :key="group.status"
+          :aria-labelledby="`preference-rules-${group.status}`"
+          :data-rule-status="group.status"
         >
-          <div class="min-w-0">
-            <div class="flex flex-wrap items-center gap-x-2 gap-y-1">
-              <span class="text-sm font-medium text-[var(--text-primary)]">{{
-                displayRuleName(rule)
-              }}</span>
-              <span class="text-xs text-[var(--text-secondary)]">{{
-                actionLabel(rule.action)
-              }}</span>
-              <span class="text-xs" :class="ruleStatusClass(rule)">{{
-                ruleStatus(rule)
-              }}</span>
-            </div>
-            <p class="mt-1 text-xs text-[var(--text-secondary)]">
-              {{ describeConditions(rule.conditions) }} ·
-              {{
-                t("recommendationInsights.rules.threshold", {
-                  value: formatPercent(rule.confidenceThreshold),
-                })
-              }}
-            </p>
-          </div>
-          <button
-            v-if="canToggleRule(rule)"
-            type="button"
-            :title="
-              rule.enabled
-                ? t('recommendationInsights.rules.pause')
-                : t('recommendationInsights.rules.enable')
-            "
-            :disabled="ruleMutation.isPending.value"
-            class="shrink-0 rounded-md p-2 text-[var(--text-secondary)] hover:bg-[var(--bg-tertiary)] hover:text-[var(--text-primary)] disabled:cursor-not-allowed disabled:opacity-50"
-            @click="toggleRule(rule)"
+          <h3
+            :id="`preference-rules-${group.status}`"
+            class="mb-2 flex items-baseline gap-2 text-sm font-medium text-[var(--text-primary)]"
           >
-            <PauseIcon v-if="rule.enabled" class="h-4 w-4" />
-            <PlayIcon v-else class="h-4 w-4" />
-          </button>
-        </div>
+            {{ t(`recommendationInsights.statuses.${group.status}`) }}
+            <span
+              class="text-xs font-normal tabular-nums text-[var(--text-secondary)]"
+              >{{ group.rules.length }}</span
+            >
+          </h3>
+          <div
+            class="divide-y divide-[var(--border)] border-y border-[var(--border)]"
+          >
+            <div
+              v-for="rule in group.rules"
+              :key="rule.id"
+              class="flex items-start justify-between gap-4 py-4"
+              data-preference-rule
+            >
+              <div class="min-w-0 break-words">
+                <div class="flex flex-wrap items-center gap-x-2 gap-y-1">
+                  <span
+                    class="text-sm font-medium text-[var(--text-primary)]"
+                    >{{ displayRuleName(rule) }}</span
+                  >
+                  <span class="text-xs text-[var(--text-secondary)]">{{
+                    actionLabel(rule.action)
+                  }}</span>
+                  <span
+                    v-if="rule.autoPaused"
+                    class="text-xs text-[var(--text-secondary)]"
+                    >{{ t("recommendationInsights.statuses.autoPaused") }}</span
+                  >
+                </div>
+                <p class="mt-1 text-xs text-[var(--text-secondary)]">
+                  {{ describeConditions(rule.conditions) }} ·
+                  {{
+                    t("recommendationInsights.rules.threshold", {
+                      value: formatPercent(rule.confidenceThreshold),
+                    })
+                  }}
+                </p>
+              </div>
+              <button
+                v-if="canToggleRule(rule)"
+                type="button"
+                :title="ruleToggleLabel(rule)"
+                :aria-label="`${ruleToggleLabel(rule)}: ${displayRuleName(rule)}`"
+                :aria-busy="
+                  ruleMutation.isPending.value &&
+                  ruleMutation.variables.value?.rule.id === rule.id
+                "
+                :disabled="ruleMutation.isPending.value"
+                class="shrink-0 rounded-md p-2 text-[var(--text-secondary)] hover:bg-[var(--bg-tertiary)] hover:text-[var(--text-primary)] disabled:cursor-not-allowed disabled:opacity-50"
+                @click="toggleRule(rule)"
+              >
+                <PauseIcon v-if="rule.enabled" class="h-4 w-4" />
+                <PlayIcon v-else class="h-4 w-4" />
+              </button>
+            </div>
+          </div>
+        </section>
       </div>
+      <p
+        v-if="ruleMutation.isPending.value"
+        role="status"
+        class="mt-3 text-xs text-[var(--text-secondary)]"
+      >
+        {{ t("recommendationInsights.rules.updating") }}
+      </p>
+      <p
+        v-if="ruleMutation.isError.value"
+        role="alert"
+        class="mt-3 text-sm text-[var(--text-secondary)]"
+      >
+        {{ t("recommendationInsights.rules.updateError") }}
+      </p>
     </GlassCard>
   </div>
 </template>
@@ -389,6 +427,7 @@ import GlassCard from "@/components/base/GlassCard.vue";
 import { useAuthStore } from "@/stores/auth";
 import {
   parsePreferenceRuleDisplayName,
+  preferenceTagLabel,
   type ParsedPreferenceRule,
 } from "@/utils/preferenceRuleDisplay";
 import {
@@ -396,7 +435,11 @@ import {
   getRandomRecommendationMetrics,
   setPreferenceRuleEnabled,
 } from "@/utils/api";
-import type { PreferenceRule, RandomRecommendationMetric } from "@/types/api";
+import type {
+  PreferenceRule,
+  PreferenceRuleStatus,
+  RandomRecommendationMetric,
+} from "@/types/api";
 
 type MetricPeriod = 7 | 30 | 90;
 
@@ -432,6 +475,20 @@ const ruleMutation = useMutation({
 
 const metrics = computed(() => metricsQuery.data.value);
 const rules = computed(() => rulesQuery.data.value ?? []);
+const ruleGroupOrder: PreferenceRuleStatus[] = [
+  "active",
+  "observing",
+  "paused",
+  "inactive",
+];
+const ruleGroups = computed(() =>
+  ruleGroupOrder
+    .map((status) => ({
+      status,
+      rules: rules.value.filter((rule) => rule.status === status),
+    }))
+    .filter((group) => group.rules.length > 0),
+);
 const hasActivity = computed(() => (metrics.value?.overall.served ?? 0) > 0);
 const hasSufficientSample = computed(
   () => (metrics.value?.overall.opened ?? 0) >= 20,
@@ -479,12 +536,10 @@ const actionLabel = (action: PreferenceRule["action"]) =>
     auto_delete: t("recommendationInsights.actions.autoDelete"),
   })[action] ?? action;
 
-const ruleStatus = (rule: PreferenceRule) => {
-  if (rule.autoPaused) return t("recommendationInsights.statuses.autoPaused");
-  return rule.enabled
-    ? t("recommendationInsights.statuses.enabled")
-    : t("recommendationInsights.statuses.disabled");
-};
+const ruleToggleLabel = (rule: PreferenceRule) =>
+  rule.enabled
+    ? t("recommendationInsights.rules.pause")
+    : t("recommendationInsights.rules.enable");
 
 const displayRuleName = (rule: PreferenceRule) => {
   const parsedName = parsePreferenceRuleDisplayName(rule.name);
@@ -512,15 +567,11 @@ const parsedNameToCondition = (parsed: ParsedPreferenceRule) =>
         value: parsed.value,
       };
 
-const ruleStatusClass = (rule: PreferenceRule) =>
-  rule.autoPaused
-    ? "text-amber-700 dark:text-amber-400"
-    : rule.enabled
-      ? "text-green-700 dark:text-green-400"
-      : "text-[var(--text-tertiary)]";
-
 const canToggleRule = (rule: PreferenceRule) =>
-  rule.userId === authStore.user?.id && !rule.autoPaused;
+  rule.userId === authStore.user?.id &&
+  rule.ownerRole !== "system" &&
+  !rule.autoPaused &&
+  (rule.status === "active" || rule.status === "paused");
 
 const toggleRule = (rule: PreferenceRule) => {
   ruleMutation.mutate({ rule, enabled: !rule.enabled });
@@ -601,8 +652,8 @@ const describeCondition = (condition: Record<string, unknown>): string => {
 };
 
 const describeFeature = (feature: string): string => {
-  const tag = /^tag:[^:]+:(.+)$/.exec(feature);
-  if (tag) return t("recommendationInsights.conditions.tag", { name: tag[1] });
+  const tag = preferenceTagLabel(feature);
+  if (tag) return t("recommendationInsights.conditions.tag", { name: tag });
   const theme = /^theme:(.+)$/.exec(feature);
   if (theme)
     return t("recommendationInsights.conditions.theme", { id: theme[1] });

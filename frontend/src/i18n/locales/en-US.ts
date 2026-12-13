@@ -72,6 +72,8 @@ export default {
       learnedName: "Learned preference: {condition}",
       pause: "Pause this rule",
       enable: "Enable this rule",
+      updating: "Updating rule…",
+      updateError: "Could not update the rule. Try again.",
     },
     actions: {
       keep: "Recommend more",
@@ -79,9 +81,11 @@ export default {
       autoDelete: "Automatic cleanup",
     },
     statuses: {
-      autoPaused: "Auto-paused",
-      enabled: "Active",
-      disabled: "Not enabled",
+      autoPaused: "Auto-paused after corrections",
+      active: "Active",
+      observing: "Observing",
+      paused: "User-paused",
+      inactive: "Inactive",
     },
     conditions: {
       all: " and ",

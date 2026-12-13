@@ -13,6 +13,12 @@ export type ParsedPreferenceRule =
       value: number;
     };
 
+/** Keep namespace identity and every colon belonging to the tag name. */
+export function preferenceTagLabel(feature: string): string | null {
+  const tag = /^tag:([^:]+):(.+)$/.exec(feature);
+  return tag ? `${tag[1]} · ${tag[2]}` : null;
+}
+
 const LEARNED_FEATURE_PREFIX = "Learned feature evidence:";
 const NUMERIC_VALUE_PATTERN = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/;
 

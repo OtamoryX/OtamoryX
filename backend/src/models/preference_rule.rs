@@ -1,6 +1,15 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PreferenceRuleStatus {
+    Active,
+    Observing,
+    Paused,
+    Inactive,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PreferenceRule {
@@ -17,6 +26,8 @@ pub struct PreferenceRule {
     pub false_positive_count: i32,
     pub auto_paused: bool,
     pub source: String,
+    /// Read-side lifecycle derived from rule controls and current candidate evidence.
+    pub status: PreferenceRuleStatus,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

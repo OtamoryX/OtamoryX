@@ -1,6 +1,34 @@
 import { describe, expect, it } from "vitest";
 
-import { parsePreferenceRuleDisplayName } from "./preferenceRuleDisplay";
+import {
+  parsePreferenceRuleDisplayName,
+  preferenceTagLabel,
+} from "./preferenceRuleDisplay";
+
+describe("preferenceTagLabel", () => {
+  it("keeps namespaces distinct and preserves colons in tag names", () => {
+    expect(preferenceTagLabel("tag:general:sample tag")).toBe(
+      "general · sample tag",
+    );
+    expect(preferenceTagLabel("tag:female:sample tag")).toBe(
+      "female · sample tag",
+    );
+    expect(preferenceTagLabel("tag:general:sample:chapter:one")).toBe(
+      "general · sample:chapter:one",
+    );
+    expect(preferenceTagLabel("theme:sample")).toBeNull();
+  });
+
+  it("preserves identity when parsing legacy structured names", () => {
+    const parsed = parsePreferenceRuleDisplayName(
+      "Learned feature evidence: profile:profile-v1:tag:general:sample:chapter:eq:1",
+    );
+    expect(parsed?.feature).toBe("tag:general:sample:chapter");
+    expect(preferenceTagLabel(parsed!.feature)).toBe(
+      "general · sample:chapter",
+    );
+  });
+});
 
 describe("parsePreferenceRuleDisplayName", () => {
   it("parses a numeric feature interval", () => {

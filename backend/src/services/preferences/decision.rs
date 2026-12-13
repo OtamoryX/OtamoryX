@@ -10,13 +10,39 @@ use uuid::Uuid;
 
 use crate::models::{
     AutoDeleteDecision, ContentAnalysisResult, PreferenceRule, PreferenceRuleEvaluation,
-    PreferenceRuleInput, PreferenceRuleVersionStats, PreferenceRuleVersionWindowStats,
+    PreferenceRuleInput, PreferenceRuleStatus, PreferenceRuleVersionStats,
+    PreferenceRuleVersionWindowStats,
 };
 use crate::services::{AutoDeleteResult, AutoDeleteService};
 
 pub struct PreferenceDecisionService {
     pool: Pool<Sqlite>,
 }
+
+// One candidate per rule, scoped to the rule's owner and the current learner source.
+// Prefer a formally eligible candidate to mirror the recommendation path's EXISTS semantics;
+// otherwise the latest candidate is authoritative. This cannot duplicate API rows.
+const RULE_SELECT_SQL: &str = "
+    SELECT r.id,r.user_id,r.name,r.rule_version,r.conditions_json,r.exceptions_json,
+           r.action,r.confidence_threshold,r.enabled,r.owner_role,r.false_positive_count,
+           r.auto_paused,r.source,
+           c.status AS candidate_status,c.evidence_state AS candidate_evidence_state,
+           (COALESCE(c.feature_kind, '') = 'canonical_theme_observing'
+            OR c.condition_key LIKE 'profile:%:theme:%') AS candidate_is_canonical_theme
+    FROM preference_rules r
+    LEFT JOIN preference_rule_candidates c ON c.id = (
+        SELECT candidate.id FROM preference_rule_candidates candidate
+        WHERE candidate.user_id = r.user_id
+          AND candidate.conditions_json = r.conditions_json
+          AND candidate.source = 'cold_start_v1'
+          AND r.source = 'learned_cold_start'
+        ORDER BY (candidate.status = 'promoted' AND candidate.evidence_state = 'eligible'
+                  AND COALESCE(candidate.feature_kind, '') <> 'canonical_theme_observing'
+                  AND candidate.condition_key NOT LIKE 'profile:%:theme:%') DESC,
+                 candidate.updated_at DESC, candidate.id DESC
+        LIMIT 1
+    )
+";
 
 static PREFERENCE_DECISION_SIGNAL: OnceLock<Arc<Notify>> = OnceLock::new();
 
@@ -114,12 +140,21 @@ impl PreferenceDecisionService {
     }
 
     pub async fn list_rules(&self, user_id: &str) -> Result<Vec<PreferenceRule>> {
-        let rows = sqlx::query("SELECT id,user_id,name,rule_version,conditions_json,exceptions_json,action,confidence_threshold,enabled,owner_role,false_positive_count,auto_paused,source FROM preference_rules WHERE user_id=? OR owner_role='system' ORDER BY created_at DESC").bind(user_id).fetch_all(&self.pool).await?;
+        let rows = sqlx::query(&format!("{RULE_SELECT_SQL} WHERE r.user_id=? OR r.owner_role='system' ORDER BY r.created_at DESC"))
+            .bind(user_id).fetch_all(&self.pool).await?;
         rows.into_iter().map(rule_from_row).collect()
     }
 
     pub async fn get_rule(&self, user_id: &str, id: &str) -> Result<Option<PreferenceRule>> {
-        sqlx::query("SELECT id,user_id,name,rule_version,conditions_json,exceptions_json,action,confidence_threshold,enabled,owner_role,false_positive_count,auto_paused,source FROM preference_rules WHERE id=? AND (user_id=? OR owner_role='system')").bind(id).bind(user_id).fetch_optional(&self.pool).await?.map(rule_from_row).transpose()
+        sqlx::query(&format!(
+            "{RULE_SELECT_SQL} WHERE r.id=? AND (r.user_id=? OR r.owner_role='system')"
+        ))
+        .bind(id)
+        .bind(user_id)
+        .fetch_optional(&self.pool)
+        .await?
+        .map(rule_from_row)
+        .transpose()
     }
 
     pub async fn evaluate_archive(
@@ -384,6 +419,35 @@ pub fn spawn_preference_decision_worker(pool: Pool<Sqlite>) {
 }
 
 fn rule_from_row(r: sqlx::sqlite::SqliteRow) -> Result<PreferenceRule> {
+    let enabled = r.get::<i64, _>("enabled") != 0;
+    let auto_paused = r.get::<i64, _>("auto_paused") != 0;
+    let source: String = r.get("source");
+    let candidate_status: Option<String> = r.get("candidate_status");
+    let evidence_state: Option<String> = r.get("candidate_evidence_state");
+    let canonical_theme = r.get::<Option<i64>, _>("candidate_is_canonical_theme") == Some(1);
+    let status = if auto_paused || (r.get::<String, _>("owner_role") == "system" && !enabled) {
+        PreferenceRuleStatus::Inactive
+    } else if source != "learned_cold_start" {
+        if enabled {
+            PreferenceRuleStatus::Active
+        } else {
+            PreferenceRuleStatus::Paused
+        }
+    } else {
+        match (candidate_status.as_deref(), evidence_state.as_deref()) {
+            (Some("promoted"), Some("eligible")) if !canonical_theme => {
+                if enabled {
+                    PreferenceRuleStatus::Active
+                } else {
+                    PreferenceRuleStatus::Paused
+                }
+            }
+            (Some("observing" | "promoted"), Some("observing" | "insufficient_evidence")) => {
+                PreferenceRuleStatus::Observing
+            }
+            _ => PreferenceRuleStatus::Inactive,
+        }
+    };
     Ok(PreferenceRule {
         id: r.get("id"),
         user_id: r.get("user_id"),
@@ -393,11 +457,12 @@ fn rule_from_row(r: sqlx::sqlite::SqliteRow) -> Result<PreferenceRule> {
         exceptions: serde_json::from_str(r.get::<String, _>("exceptions_json").as_str())?,
         action: r.get("action"),
         confidence_threshold: r.get("confidence_threshold"),
-        enabled: r.get::<i64, _>("enabled") != 0,
+        enabled,
         owner_role: r.get("owner_role"),
         false_positive_count: r.get("false_positive_count"),
-        auto_paused: r.get::<i64, _>("auto_paused") != 0,
-        source: r.get("source"),
+        auto_paused,
+        source,
+        status,
     })
 }
 
@@ -623,6 +688,315 @@ mod tests {
         .unwrap();
         let due_delay = service.next_retry_delay().await.unwrap();
         assert_eq!(due_delay, Some(StdDuration::ZERO));
+    }
+
+    async fn rule_status_test_pool() -> Pool<Sqlite> {
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        crate::database::run_sqlite_migrations(&pool).await.unwrap();
+        pool
+    }
+
+    async fn insert_status_rule(
+        pool: &Pool<Sqlite>,
+        id: &str,
+        user_id: &str,
+        source: &str,
+        enabled: bool,
+        auto_paused: bool,
+    ) -> String {
+        let conditions =
+            json!({"feature": format!("tag:general:{id}"), "operator": "eq", "value": 1})
+                .to_string();
+        sqlx::query("INSERT INTO preference_rules (id,user_id,name,rule_version,conditions_json,action,source,enabled,auto_paused) VALUES (?,?,?,'v1',?,'keep',?,?,?)")
+            .bind(id).bind(user_id).bind(id).bind(&conditions).bind(source).bind(enabled).bind(auto_paused)
+            .execute(pool).await.unwrap();
+        conditions
+    }
+
+    async fn insert_status_candidate(
+        pool: &Pool<Sqlite>,
+        id: &str,
+        user_id: &str,
+        conditions: &str,
+        status: &str,
+        evidence_state: &str,
+        source: &str,
+    ) {
+        sqlx::query("INSERT INTO preference_rule_candidates (id,user_id,condition_key,conditions_json,status,evidence_state,source) VALUES (?,?,?,?,?,?,?)")
+            .bind(id).bind(user_id).bind(format!("profile:v1:tag:general:{id}:eq:1")).bind(conditions)
+            .bind(status).bind(evidence_state).bind(source).execute(pool).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn rule_status_uses_current_evidence_not_enabled_alone() {
+        use PreferenceRuleStatus::*;
+        let pool = rule_status_test_pool().await;
+        let cases = [
+            (
+                "active",
+                true,
+                false,
+                Some(("promoted", "eligible")),
+                Active,
+            ),
+            (
+                "paused",
+                false,
+                false,
+                Some(("promoted", "eligible")),
+                Paused,
+            ),
+            (
+                "observing-enabled",
+                true,
+                false,
+                Some(("observing", "observing")),
+                Observing,
+            ),
+            (
+                "observing-disabled",
+                false,
+                false,
+                Some(("observing", "observing")),
+                Observing,
+            ),
+            (
+                "insufficient",
+                false,
+                false,
+                Some(("observing", "insufficient_evidence")),
+                Observing,
+            ),
+            ("missing", true, false, None, Inactive),
+            (
+                "rejected",
+                true,
+                false,
+                Some(("rejected", "eligible")),
+                Inactive,
+            ),
+            (
+                "retired",
+                true,
+                false,
+                Some(("promoted", "retired")),
+                Inactive,
+            ),
+            (
+                "auto-paused",
+                false,
+                true,
+                Some(("promoted", "eligible")),
+                Inactive,
+            ),
+            (
+                "inconsistent",
+                true,
+                false,
+                Some(("observing", "eligible")),
+                Inactive,
+            ),
+            (
+                "canonical",
+                true,
+                false,
+                Some(("promoted", "eligible")),
+                Inactive,
+            ),
+        ];
+        for (id, enabled, auto_paused, candidate, _) in cases {
+            let conditions = insert_status_rule(
+                &pool,
+                id,
+                "user-1",
+                "learned_cold_start",
+                enabled,
+                auto_paused,
+            )
+            .await;
+            if let Some((status, evidence)) = candidate {
+                insert_status_candidate(
+                    &pool,
+                    id,
+                    "user-1",
+                    &conditions,
+                    status,
+                    evidence,
+                    "cold_start_v1",
+                )
+                .await;
+            }
+        }
+        sqlx::query("UPDATE preference_rule_candidates SET feature_kind='canonical_theme_observing' WHERE id='canonical'")
+            .execute(&pool).await.unwrap();
+        let service = PreferenceDecisionService::new(pool);
+        let rules = service.list_rules("user-1").await.unwrap();
+        assert_eq!(rules.len(), cases.len());
+        for (id, _, _, _, expected) in cases {
+            let listed = rules.iter().find(|rule| rule.id == id).unwrap();
+            assert_eq!(listed.status, expected, "{id}");
+            let fetched = service.get_rule("user-1", id).await.unwrap().unwrap();
+            assert_eq!(fetched.status, expected, "get {id}");
+            assert_eq!(
+                serde_json::to_value(&fetched).unwrap()["status"],
+                serde_json::to_value(expected).unwrap()
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn rule_status_scopes_candidates_and_does_not_duplicate_rules() {
+        use PreferenceRuleStatus::*;
+        let pool = rule_status_test_pool().await;
+        let conditions =
+            insert_status_rule(&pool, "sample", "user-1", "learned_cold_start", true, false).await;
+        insert_status_candidate(
+            &pool,
+            "other-user",
+            "user-2",
+            &conditions,
+            "promoted",
+            "eligible",
+            "cold_start_v1",
+        )
+        .await;
+        insert_status_candidate(
+            &pool,
+            "legacy",
+            "user-1",
+            &conditions,
+            "promoted",
+            "eligible",
+            "legacy",
+        )
+        .await;
+        let service = PreferenceDecisionService::new(pool.clone());
+        assert_eq!(
+            service
+                .get_rule("user-1", "sample")
+                .await
+                .unwrap()
+                .unwrap()
+                .status,
+            Inactive
+        );
+        assert!(service
+            .get_rule("user-2", "sample")
+            .await
+            .unwrap()
+            .is_none());
+        insert_status_candidate(
+            &pool,
+            "current",
+            "user-1",
+            &conditions,
+            "observing",
+            "observing",
+            "cold_start_v1",
+        )
+        .await;
+        assert_eq!(
+            service
+                .get_rule("user-1", "sample")
+                .await
+                .unwrap()
+                .unwrap()
+                .status,
+            Observing
+        );
+        insert_status_candidate(
+            &pool,
+            "eligible",
+            "user-1",
+            &conditions,
+            "promoted",
+            "eligible",
+            "cold_start_v1",
+        )
+        .await;
+        let rules = service.list_rules("user-1").await.unwrap();
+        assert_eq!(rules.len(), 1);
+        assert_eq!(rules[0].status, Active);
+        assert!(service.list_rules("user-2").await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn manual_and_legacy_statuses_and_write_responses_stay_coherent() {
+        use PreferenceRuleStatus::*;
+        let pool = rule_status_test_pool().await;
+        for (id, source, enabled, auto_paused, expected) in [
+            ("manual-active", "manual", true, false, Active),
+            ("manual-paused", "manual", false, false, Paused),
+            ("manual-auto", "manual", true, true, Inactive),
+            ("legacy-active", "learned", true, false, Active),
+            ("system", "manual", true, false, Active),
+        ] {
+            insert_status_rule(&pool, id, "user-1", source, enabled, auto_paused).await;
+            let service = PreferenceDecisionService::new(pool.clone());
+            assert_eq!(
+                service
+                    .get_rule("user-1", id)
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .status,
+                expected
+            );
+        }
+        sqlx::query("UPDATE preference_rules SET owner_role='system' WHERE id='system'")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let service = PreferenceDecisionService::new(pool.clone());
+        assert_eq!(service.list_rules("user-2").await.unwrap().len(), 1);
+        sqlx::query("UPDATE preference_rules SET enabled=0 WHERE id='system'")
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert_eq!(
+            service
+                .get_rule("user-2", "system")
+                .await
+                .unwrap()
+                .unwrap()
+                .status,
+            Inactive
+        );
+        let input = PreferenceRuleInput {
+            name: "Sample preference".into(),
+            rule_version: "v1".into(),
+            conditions: json!({"theme":"sample theme"}),
+            exceptions: json!({}),
+            action: "keep".into(),
+            confidence_threshold: 0.85,
+        };
+        let created = service
+            .create_rule("user-1", "user", input.clone())
+            .await
+            .unwrap();
+        assert_eq!(created.status, Paused);
+        service
+            .set_enabled("user-1", "user", &created.id, true)
+            .await
+            .unwrap();
+        let updated = service
+            .update_rule("user-1", "user", &created.id, input)
+            .await
+            .unwrap();
+        assert_eq!(updated.status, Active);
+        assert_eq!(
+            service
+                .get_rule("user-1", &created.id)
+                .await
+                .unwrap()
+                .unwrap()
+                .status,
+            Active
+        );
     }
 
     #[test]

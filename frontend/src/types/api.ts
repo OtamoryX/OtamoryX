@@ -312,6 +312,12 @@ export interface RandomRecommendationMetrics {
   byAlgorithm: RandomRecommendationAlgorithmMetrics[];
 }
 
+export type PreferenceRuleStatus =
+  | "active"
+  | "observing"
+  | "paused"
+  | "inactive";
+
 export interface PreferenceRule {
   id: string;
   userId: string;
@@ -326,6 +332,7 @@ export interface PreferenceRule {
   falsePositiveCount: number;
   autoPaused: boolean;
   source: string;
+  status: PreferenceRuleStatus;
 }
 
 export interface TrashEntry {
