@@ -1,11 +1,13 @@
 // @vitest-environment jsdom
 import { mount, flushPromises } from "@vue/test-utils";
-import { defineComponent, h, ref } from "vue";
+import { defineComponent, h, ref, nextTick, reactive } from "vue";
 import { createRouter, createMemoryHistory } from "vue-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "./App.vue";
 
-vi.mock("@/stores/auth", () => ({ useAuthStore: () => ({ isAuthenticated: true, initAuth: vi.fn() }) }));
+const authData = vi.hoisted(() => ({ isAuthenticated: true, sessionRevision: 0, initAuth: vi.fn() }));
+const auth = reactive(authData);
+vi.mock("@/stores/auth", () => ({ useAuthStore: () => auth }));
 vi.mock("@/stores/titleDisplay", () => ({ useTitleDisplayStore: () => ({ load: vi.fn() }) }));
 vi.mock("@/composables/useTheme", () => ({ useTheme: vi.fn() }));
 vi.mock("@/components/layout/AppHeader.vue", () => ({ default: { template: "<header />" } }));
@@ -54,6 +56,11 @@ describe("route entrance without fragment transition wrappers", () => {
     await flushPromises();
     expect(wrapper.get(".test-library button").text()).toBe("1");
     expect(animate.mock.calls.length).toBeGreaterThan(countBeforeReader);
+    // Account revision destroys cached local selection/filter data as well as query data.
+    auth.sessionRevision++;
+    wrapper.vm.$forceUpdate();
+    await nextTick();
+    expect(wrapper.get(".test-library button").text()).toBe("0");
     wrapper.unmount();
   });
 });

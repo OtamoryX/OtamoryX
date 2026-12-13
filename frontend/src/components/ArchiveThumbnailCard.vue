@@ -33,6 +33,10 @@
       <div v-else class="hidden sm:block h-4" aria-hidden="true" />
     </div>
 
+    <div class="absolute right-4 top-16 z-20 sm:right-5 sm:top-[84px]">
+      <ArchiveLikeButton :archive="archive" />
+    </div>
+
     <!-- 封面图片（中间）-->
     <div class="relative mx-2 sm:mx-3 aspect-[2/3] bg-[var(--bg-tertiary)] overflow-hidden rounded-md" :data-book-id="archive.id">
       <div
@@ -120,6 +124,8 @@ import { tagDisplayName, tagDisplayText } from "@/utils/tagDisplay";
 import { getArchiveThumbnail } from "@/utils/api";
 import { useTitleDisplayStore } from "@/stores/titleDisplay";
 import { archiveDisplaySubtitle, archiveDisplayTitle } from "@/utils/archiveTitle";
+import ArchiveLikeButton from '@/components/ArchiveLikeButton.vue';
+import { isPersonalNewTag, isPersonalTag } from '@/utils/personalTags';
 
 interface Props {
   archive: Archive;
@@ -150,13 +156,10 @@ const touchStartTime = ref(0);
 const touchMoved = ref(false);
 const LONG_PRESS_DURATION = 500;
 
-const isSystemNewTag = (tag: Tag) =>
-  tag.name?.toLowerCase() === "new" && tag.namespace?.toLowerCase() === "system";
+const hasNewTag = computed(() => (props.archive.tags || []).some(isPersonalNewTag));
+const nonSystemTags = computed(() => (props.archive.tags || []).filter(tag => !isPersonalTag(tag)));
 
-const hasNewTag = computed(() => (props.archive.tags || []).some(isSystemNewTag));
-const nonSystemTags = computed(() => (props.archive.tags || []).filter(tag => !isSystemNewTag(tag)));
-
-// 只显示前3个普通标签，system:new 以角标显示
+// 个人状态由角标和喜欢按钮展示，普通标签最多显示三个。
 const displayTags = computed(() => nonSystemTags.value.slice(0, 3));
 const hiddenTagCount = computed(() => Math.max(nonSystemTags.value.length - 3, 0));
 

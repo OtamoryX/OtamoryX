@@ -38,6 +38,9 @@
         />
       </div>
 
+      <p v-if="reservedNamespace" role="alert" class="text-sm text-[var(--error-ink)]">个人状态由阅读和喜欢操作管理</p>
+      <p v-else-if="reservedSystemNew" role="alert" class="text-sm text-[var(--error-ink)]">新入库状态由阅读进度自动维护</p>
+
       <!-- 预设命名空间快捷按钮 -->
       <div>
         <label class="block text-sm font-medium text-[var(--text-primary)] mb-2">
@@ -98,7 +101,7 @@
         </button>
         <button
           type="button"
-          :disabled="isLoading || !form.name?.trim()"
+          :disabled="isLoading || !form.name?.trim() || reservedNamespace || reservedSystemNew"
           class="px-6 py-2 bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white rounded-lg transition-colors duration-200 disabled:opacity-50 disabled:cursor-not-allowed flex items-center"
           @click="handleSubmit"
         >
@@ -160,10 +163,15 @@ const form = ref({
   namespace: 'general',
 })
 
+const reservedNamespace = computed(() => form.value.namespace.trim().toLowerCase() === 'personal');
+const reservedSystemNew = computed(() =>
+  form.value.namespace.trim().toLowerCase() === 'system' && form.value.name.trim().toLowerCase() === 'new',
+);
+
 const presetNamespaces = ['general', 'artist', 'series', 'character', 'genre', 'language', 'publisher']
 
 const handleSubmit = async () => {
-  if (!form.value.name?.trim()) return
+  if (!form.value.name?.trim() || reservedNamespace.value || reservedSystemNew.value) return
 
   isLoading.value = true
   try {

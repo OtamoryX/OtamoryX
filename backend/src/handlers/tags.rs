@@ -73,7 +73,9 @@ impl TagHandler {
         State(pool): State<Pool<Sqlite>>,
         Json(req): Json<CreateTagRequest>,
     ) -> Result<Json<TagModel>, StatusCode> {
-        if is_system_managed_theme_namespace(&req.namespace) {
+        if is_system_managed_theme_namespace(&req.namespace)
+            || crate::services::personal_state::is_personal_content_tag(&req.namespace, &req.name)
+        {
             return Err(StatusCode::BAD_REQUEST);
         }
         let id = uuid::Uuid::new_v4().to_string();
@@ -472,12 +474,20 @@ impl TagHandler {
     ) -> Result<StatusCode, StatusCode> {
         // Canonical themes have their own content-analysis relation and cannot be deleted through
         // the ordinary archive-tag batch workflow.
-        let tag_namespace =
+        let personal_identity = match tag_id.as_str() {
+            crate::services::personal_state::NEW_TAG_ID => Some("personal:new"),
+            crate::services::personal_state::LIKED_TAG_ID => Some("personal:liked"),
+            _ => None,
+        };
+        let tag_namespace = if personal_identity.is_some() {
+            Some("personal".to_string())
+        } else {
             sqlx::query_scalar::<_, String>("SELECT namespace FROM tags WHERE id = ?")
                 .bind(&tag_id)
                 .fetch_optional(&pool)
                 .await
-                .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+                .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+        };
 
         let Some(tag_namespace) = tag_namespace else {
             tracing::debug!(
@@ -502,10 +512,37 @@ impl TagHandler {
         .await
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
 
-        let targets = archive_rows
-            .into_iter()
-            .filter_map(|row| row.id.map(|id| ArchiveDeleteTarget { id, path: row.path }))
-            .collect();
+        let paths = if auth.role == "admin" {
+            Vec::new()
+        } else {
+            crate::middleware::path_permission::get_user_paths(&pool, &auth.user_id).await?
+        };
+        let targets = if let Some(identity) = personal_identity {
+            crate::services::ArchiveQueryService::new(pool.clone())
+                .query_delete_targets(
+                    crate::services::ArchiveFilters {
+                        tags: Some(vec![identity.into()]),
+                        path_permissions: Some(paths),
+                        ..Default::default()
+                    },
+                    crate::services::QueryOptions {
+                        user_id: Some(auth.user_id.clone()),
+                        ..Default::default()
+                    },
+                )
+                .await
+                .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+        } else {
+            archive_rows
+                .into_iter()
+                .filter(|row| {
+                    crate::middleware::path_permission::has_path_permission_with_paths(
+                        &auth.role, &paths, &row.path,
+                    )
+                })
+                .filter_map(|row| row.id.map(|id| ArchiveDeleteTarget { id, path: row.path }))
+                .collect()
+        };
         let summary = ArchiveDeletionService::new(pool, archive_cache)
             .delete_targets(
                 &auth.user_id,
@@ -537,7 +574,6 @@ impl TagHandler {
             WHERE id NOT IN (
                 SELECT DISTINCT tag_id FROM archive_tags
             )
-            AND name != 'new'  -- 保护"new"系统标签
             AND lower(trim(namespace)) != 'theme'  -- canonical themes are referenced outside archive_tags
             "#,
         )
@@ -554,6 +590,55 @@ mod tests {
     use super::*;
     use crate::services::archive::ArchiveCacheConfig;
     use sqlx::sqlite::SqlitePoolOptions;
+
+    #[tokio::test]
+    async fn personal_state_directory_counts_only_actor_and_accessible_archives() {
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        crate::database::run_sqlite_migrations(&pool).await.unwrap();
+        sqlx::raw_sql("INSERT INTO users (id, username, password_hash, api_key) VALUES ('u1','one','fixture','one'),('u2','two','fixture','two');
+            INSERT INTO archives (id,title,path,file_hash,file_size,page_count) VALUES ('a1','Sample A','/allowed/a.cbz','ha',1,10),('a2','Sample B','/hidden/b.cbz','hb',1,10);
+            INSERT INTO user_paths (id,user_id,path) VALUES ('path','u1','/allowed');
+            INSERT INTO user_archive_states (user_id,archive_id,liked,new_cleared) VALUES ('u1','a1',1,1),('u1','a2',1,0),('u2','a1',0,0);").execute(&pool).await.unwrap();
+        let query = TagDirectoryQuery {
+            namespace: Some("personal".into()),
+            ..Default::default()
+        };
+        for (user, role, new_count, liked_count) in [("u1", "user", 0, 1), ("u2", "admin", 2, 0)] {
+            let response = personal_tag_directory(
+                &pool,
+                &AuthInfo {
+                    user_id: user.into(),
+                    role: role.into(),
+                },
+                &query,
+            )
+            .await
+            .unwrap();
+            assert_eq!(response.total, 2);
+            assert_eq!(
+                response
+                    .data
+                    .iter()
+                    .find(|tag| tag.id == "personal-new")
+                    .unwrap()
+                    .archive_count,
+                new_count
+            );
+            assert_eq!(
+                response
+                    .data
+                    .iter()
+                    .find(|tag| tag.id == "personal-liked")
+                    .unwrap()
+                    .archive_count,
+                liked_count
+            );
+        }
+    }
 
     async fn setup_tags_schema(pool: &Pool<Sqlite>) {
         sqlx::query(
@@ -653,7 +738,6 @@ mod tests {
         assert_eq!(
             remaining,
             vec![
-                ("new".to_string(), "system".to_string()),
                 ("sample theme".to_string(), "theme".to_string()),
                 ("used".to_string(), "general".to_string()),
             ]
@@ -920,15 +1004,138 @@ pub async fn create_tag(
 
 pub async fn list_tags(
     State(pool): State<Pool<Sqlite>>,
+    axum::extract::Extension(_auth): axum::extract::Extension<AuthInfo>,
 ) -> Result<Json<Vec<TagModel>>, StatusCode> {
-    TagHandler::list_tags(State(pool)).await
+    let Json(mut tags) = TagHandler::list_tags(State(pool)).await?;
+    tags.retain(|tag| {
+        !crate::services::personal_state::is_personal_content_tag(&tag.namespace, &tag.name)
+    });
+    tags.extend(crate::services::personal_state::personal_tags());
+    Ok(Json(tags))
 }
 
 pub async fn get_tag_directory(
     State(pool): State<Pool<Sqlite>>,
     Query(params): Query<TagDirectoryQuery>,
+    axum::extract::Extension(auth): axum::extract::Extension<AuthInfo>,
 ) -> Result<Json<TagDirectoryResponse>, StatusCode> {
-    TagHandler::get_tag_directory(State(pool), Query(params)).await
+    if params.kind.as_deref().unwrap_or("tag") != "tag" {
+        return TagHandler::get_tag_directory(State(pool), Query(params)).await;
+    }
+    personal_tag_directory(&pool, &auth, &params)
+        .await
+        .map(Json)
+}
+
+async fn personal_tag_directory(
+    pool: &Pool<Sqlite>,
+    auth: &AuthInfo,
+    params: &TagDirectoryQuery,
+) -> Result<TagDirectoryResponse, StatusCode> {
+    let sort = params.sort.as_deref().unwrap_or("usage");
+    if !matches!(sort, "name" | "usage") {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    let paths = if auth.role == "admin" {
+        Vec::new()
+    } else {
+        crate::middleware::path_permission::get_user_paths(pool, &auth.user_id).await?
+    };
+    let (access, access_values) =
+        crate::middleware::path_permission::build_path_permission_sql("a.path", &paths)
+            .unwrap_or_else(|| ("1 = 1".into(), Vec::new()));
+    let cte = format!("WITH accessible AS (SELECT a.id FROM archives a WHERE {access}), catalog AS (
+        SELECT t.id, t.name, t.namespace, l.name AS localized_name, COUNT(DISTINCT at.archive_id) AS archive_count
+        FROM tags t JOIN archive_tags at ON at.tag_id = t.id JOIN accessible a ON a.id = at.archive_id
+        LEFT JOIN tag_localizations l ON l.tag_id = t.id AND l.locale = 'zh-Hans' AND l.status = 'completed'
+        WHERE lower(trim(t.namespace)) NOT IN ('system', 'theme', 'personal') GROUP BY t.id, t.name, t.namespace, l.name
+        UNION ALL SELECT 'personal-new', 'new', 'personal', '新入库', COUNT(*) FROM accessible a
+        WHERE NOT EXISTS (SELECT 1 FROM user_archive_states s WHERE s.archive_id = a.id AND s.user_id = ? AND s.new_cleared = 1)
+        UNION ALL SELECT 'personal-liked', 'liked', 'personal', '喜欢', COUNT(*) FROM accessible a
+        JOIN user_archive_states s ON s.archive_id = a.id AND s.user_id = ? AND s.liked = 1)");
+    let mut values = access_values;
+    values.extend([auth.user_id.clone(), auth.user_id.clone()]);
+    let namespaces_query =
+        format!("{cte} SELECT DISTINCT namespace FROM catalog ORDER BY namespace COLLATE NOCASE");
+    let mut request = sqlx::query_scalar::<_, String>(&namespaces_query);
+    for value in &values {
+        request = request.bind(value);
+    }
+    let namespaces = request
+        .fetch_all(pool)
+        .await
+        .map_err(internal_database_error)?;
+    let mut conditions = vec!["1 = 1".to_string()];
+    if let Some(query) = params
+        .query
+        .as_deref()
+        .map(str::trim)
+        .filter(|query| !query.is_empty())
+    {
+        conditions.push("(lower(name) LIKE ? OR lower(COALESCE(localized_name, '')) LIKE ? OR lower(namespace) LIKE ?)".into());
+        let pattern = format!("%{}%", query.to_lowercase());
+        values.extend([pattern.clone(), pattern.clone(), pattern]);
+    }
+    if let Some(namespace) = params
+        .namespace
+        .as_deref()
+        .map(str::trim)
+        .filter(|namespace| !namespace.is_empty())
+    {
+        conditions.push("lower(trim(namespace)) = lower(trim(?))".into());
+        values.push(namespace.into());
+    }
+    let where_clause = conditions.join(" AND ");
+    let total = execute_count(
+        pool,
+        &format!("{cte} SELECT COUNT(*) AS total FROM catalog WHERE {where_clause}"),
+        &values,
+    )
+    .await?;
+    let page_numb = params
+        .page_numb
+        .unwrap_or(1)
+        .clamp(1, MAX_DIRECTORY_PAGE_NUMBER);
+    let page_size = params
+        .page_size
+        .unwrap_or(DEFAULT_DIRECTORY_PAGE_SIZE)
+        .clamp(1, MAX_DIRECTORY_PAGE_SIZE);
+    let offset = (page_numb - 1) * page_size;
+    let order = if sort == "usage" {
+        "archive_count DESC,"
+    } else {
+        ""
+    };
+    let query = format!("{cte} SELECT * FROM catalog WHERE {where_clause} ORDER BY {order} lower(COALESCE(NULLIF(trim(localized_name), ''), name)), lower(name), lower(namespace), id LIMIT ? OFFSET ?");
+    let mut request = sqlx::query(&query);
+    for value in &values {
+        request = request.bind(value);
+    }
+    let rows = request
+        .bind(page_size as i64)
+        .bind(offset as i64)
+        .fetch_all(pool)
+        .await
+        .map_err(internal_database_error)?;
+    let data = rows
+        .into_iter()
+        .map(|row| TagDirectoryItem {
+            id: row.get("id"),
+            name: row.get("name"),
+            namespace: row.get("namespace"),
+            localized_name: row.get("localized_name"),
+            archive_count: row.get("archive_count"),
+            aliases: Vec::new(),
+        })
+        .collect();
+    Ok(TagDirectoryResponse {
+        data,
+        page_numb,
+        page_size,
+        total,
+        has_next: offset + page_size < total,
+        namespaces,
+    })
 }
 
 pub async fn get_tag_graph(

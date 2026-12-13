@@ -209,6 +209,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 .post(ai::AIHandler::retry_archive_title_translation),
         )
         .route(
+            "/api/v1/archives/{id}/like",
+            put(archives::set_archive_like),
+        )
+        .route(
             "/api/v1/archives/{id}/content-analysis",
             get(content_analysis::get_content_analysis),
         )

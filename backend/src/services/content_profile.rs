@@ -51,6 +51,8 @@ fn profile_trigger(trigger: &str) -> bool {
             | "repeat_open"
             | "manual_delete"
             | "restore"
+            | "like"
+            | "unlike"
     )
 }
 
@@ -584,7 +586,7 @@ impl ContentProfileService {
     }
 }
 
-async fn append_tag_features(
+pub(crate) async fn append_tag_features(
     pool: &Pool<Sqlite>,
     archive_id: &str,
     document: &mut ArchiveContentProfileDocument,
@@ -647,6 +649,7 @@ fn append_tag_feature(
     if namespace.is_empty()
         || name.is_empty()
         || namespace == "theme"
+        || namespace == "personal"
         || metadata_namespaces.contains(&namespace)
     {
         return;

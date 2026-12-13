@@ -170,14 +170,6 @@ impl ArchiveProcessingService {
             }
         }
 
-        // 分配新标签
-        debug!("Assigning 'new' tag to archive...");
-        if let Err(e) = self.assign_new_tag(&archive.id).await {
-            warn!("Failed to assign 'new' tag: {:?}", e);
-            return Err(e).context("Failed to assign 'new' tag");
-        }
-        debug!("'new' tag assigned successfully");
-
         let auto_tagging = match crate::services::load_ai_settings(&self.db).await {
             Ok(settings) => settings.features.auto_tagging.auto_process_new_archives,
             Err(err) => {
@@ -342,77 +334,6 @@ impl ArchiveProcessingService {
         Ok(new_archives)
     }
 
-    pub async fn remove_new_tag_from_archive(&self, archive_id: &str) -> Result<()> {
-        debug!("Removing 'new' tag from archive: {}", archive_id);
-
-        let new_tag_id = self.get_new_tag_id().await?;
-
-        sqlx::query!(
-            "DELETE FROM archive_tags WHERE archive_id = ? AND tag_id = ?",
-            archive_id,
-            new_tag_id
-        )
-        .execute(&self.db)
-        .await
-        .context("Failed to remove 'new' tag")?;
-
-        Ok(())
-    }
-
-    pub async fn get_new_archives(&self, limit: Option<u32>) -> Result<Vec<Archive>> {
-        let limit = limit.unwrap_or(50).min(100) as i64;
-        let new_tag_id = self.get_new_tag_id().await?;
-
-        let rows = sqlx::query(
-            r#"
-            SELECT a.id, a.title, a.subtitle, a.subtitle_language, a.path, a.file_size, COALESCE(a.page_count, 0) as page_count,
-                   a.file_hash, a.created_at, a.updated_at
-            FROM archives a
-            INNER JOIN archive_tags at ON a.id = at.archive_id
-            WHERE at.tag_id = ?
-            ORDER BY a.created_at DESC
-            LIMIT ?
-            "#,
-        )
-        .bind(&new_tag_id)
-        .bind(limit)
-        .fetch_all(&self.db)
-        .await
-        .context("Failed to fetch new archives")?;
-
-        let archives = rows
-            .into_iter()
-            .map(|row| {
-                let id: String = row.get("id");
-                let title: String = row.get("title");
-                let subtitle: Option<String> = row.get("subtitle");
-                let subtitle_language: Option<String> = row.get("subtitle_language");
-                let path: String = row.get("path");
-                let file_size: i64 = row.get("file_size");
-                let page_count: i32 = row.get("page_count");
-                let hash: String = row.get("file_hash");
-                let created_at: chrono::DateTime<Utc> = row.get("created_at");
-                let updated_at: chrono::DateTime<Utc> = row.get("updated_at");
-
-                Archive {
-                    id,
-                    title,
-                    subtitle,
-                    subtitle_language,
-                    path,
-                    file_size,
-                    page_count,
-                    hash,
-                    created_at,
-                    updated_at,
-                    tags: vec![],
-                }
-            })
-            .collect();
-
-        Ok(archives)
-    }
-
     async fn archive_hash_exists(&self, hash: &str) -> Result<bool> {
         Ok(sqlx::query_scalar::<_, i64>(
             "SELECT EXISTS (SELECT 1 FROM archives WHERE file_hash = ?)",
@@ -526,43 +447,6 @@ impl ArchiveProcessingService {
             updated_at: now,
             tags: vec![],
         })
-    }
-
-    async fn assign_new_tag(&self, archive_id: &str) -> Result<()> {
-        let new_tag_id = self.get_new_tag_id().await?;
-
-        sqlx::query!(
-            "INSERT OR IGNORE INTO archive_tags (archive_id, tag_id) VALUES (?, ?)",
-            archive_id,
-            new_tag_id
-        )
-        .execute(&self.db)
-        .await
-        .context("Failed to assign 'new' tag")?;
-
-        Ok(())
-    }
-
-    async fn get_new_tag_id(&self) -> Result<String> {
-        let tag = sqlx::query!("SELECT id FROM tags WHERE name = 'new' AND namespace = 'system'")
-            .fetch_optional(&self.db)
-            .await
-            .context("Failed to fetch 'new' tag")?;
-
-        if let Some(tag) = tag {
-            Ok(tag.id.unwrap_or_default())
-        } else {
-            let tag_id = "new-tag-id".to_string();
-            sqlx::query!(
-                "INSERT INTO tags (id, name, namespace) VALUES (?, 'new', 'system')",
-                tag_id
-            )
-            .execute(&self.db)
-            .await
-            .context("Failed to create 'new' tag")?;
-
-            Ok(tag_id)
-        }
     }
 
     pub async fn batch_process_directory<P: AsRef<Path>>(

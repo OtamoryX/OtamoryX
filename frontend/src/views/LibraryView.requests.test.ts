@@ -7,6 +7,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import LibraryView from "@/views/LibraryView.vue";
 import LibraryTopBar from "@/components/library/LibraryTopBar.vue";
 import { useLibraryStore } from "@/stores/library";
+import { useAuthStore } from "@/stores/auth";
+import type { User } from "@/types/api";
 
 const apiMocks = vi.hoisted(() => ({
   searchArchives: vi.fn(),
@@ -31,8 +33,9 @@ vi.mock("@/composables/useScrollBoundaryFeedback", () => ({
 
 const mounts: ReturnType<typeof shallowMount>[] = [];
 const clients: QueryClient[] = [];
-const mountLibrary = () => {
+const mountLibrary = (beforeMount?: (pinia: ReturnType<typeof createPinia>) => void) => {
   const pinia = createPinia();
+  beforeMount?.(pinia);
   const queryClient = new QueryClient({
     defaultOptions: {
       queries: { retry: false, staleTime: 5 * 60 * 1000, refetchOnWindowFocus: false },
@@ -83,6 +86,33 @@ afterEach(() => {
 });
 
 describe("LibraryView request ownership", () => {
+  it("does not restore a library snapshot saved under another account", async () => {
+    const snapshot = JSON.stringify({
+      userId: "previous-user",
+      searchQuery: "private-filter",
+      currentPage: 1,
+      advancedFilters: { tags: ["personal:liked"] },
+      showAdvancedSearch: false,
+      selectedCategoryId: "sample-category",
+      scrollTop: 0,
+    });
+    sessionStorage.setItem("library-view-snapshot-v1", snapshot);
+    const { pinia } = mountLibrary((pinia) => {
+      void useAuthStore(pinia).login("sample-key", {
+        id: "current-user", username: "当前读者", role: "user",
+        createdAt: "2026-01-01T00:00:00Z", updatedAt: "2026-01-01T00:00:00Z",
+      } as User);
+    });
+    await flushPromises();
+    expect(useLibraryStore(pinia).selectedCategoryId).toBeNull();
+    expect(apiMocks.searchArchives).toHaveBeenCalled();
+    expect(apiMocks.searchArchives.mock.calls.every(([params]) =>
+      params.query !== "private-filter" && params.category_id == null && params.categoryId == null,
+    )).toBe(true);
+    // The previous account's snapshot is ignored, not deleted.
+    expect(sessionStorage.getItem("library-view-snapshot-v1")).toBe(snapshot);
+  });
+
   it("loads collection reviews only when entering the collection view", async () => {
     const { selectView } = mountLibrary();
     await flushPromises();

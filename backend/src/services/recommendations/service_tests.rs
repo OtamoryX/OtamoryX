@@ -28,6 +28,387 @@ fn weighted(id: &str, tier: PreferenceTier, weight: f64) -> WeightedArchive {
     }
 }
 
+#[tokio::test]
+async fn same_tag_recall_applies_path_permissions_before_its_limit() {
+    let pool = sqlx::sqlite::SqlitePoolOptions::new()
+        .max_connections(1)
+        .connect("sqlite::memory:")
+        .await
+        .unwrap();
+    crate::database::run_sqlite_migrations(&pool).await.unwrap();
+    sqlx::query(
+        "INSERT INTO tags(id,namespace,name) VALUES ('shared','general','sample interest')",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO archives (id,title,path,file_hash,file_size,page_count)
+         VALUES ('allowed','Allowed sample','/allowed/sample.cbz','allowed-hash',1,10)",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    for index in 0..120 {
+        sqlx::query(
+            "INSERT INTO archives (id,title,path,file_hash,file_size,page_count,created_at)
+             VALUES (?,?,?,?,1,10,datetime('now', ?))",
+        )
+        .bind(format!("hidden-{index}"))
+        .bind(format!("Hidden sample {index}"))
+        .bind(format!("/hidden/{index}.cbz"))
+        .bind(format!("hidden-hash-{index}"))
+        .bind(format!("+{} minutes", index + 1))
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query("INSERT INTO archive_tags(archive_id,tag_id) VALUES (?,'shared')")
+            .bind(format!("hidden-{index}"))
+            .execute(&pool)
+            .await
+            .unwrap();
+    }
+    sqlx::query("INSERT INTO archive_tags(archive_id,tag_id) VALUES ('allowed','shared')")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let mut filters = ArchiveFilters::default();
+    filters.path_permissions = Some(vec!["/allowed".into()]);
+    let recalled = RandomService::new(pool)
+        .load_graph_recall_archives(
+            "reader",
+            "user",
+            &["/allowed".into()],
+            &filters,
+            &[],
+            &["shared".into()],
+            &[],
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        recalled
+            .iter()
+            .map(|item| item.id.as_str())
+            .collect::<Vec<_>>(),
+        vec!["allowed"]
+    );
+}
+
+#[tokio::test]
+async fn current_like_influences_first_unread_same_tag_without_profiles_and_retracts_per_user() {
+    let pool = sqlx::sqlite::SqlitePoolOptions::new()
+        .max_connections(1)
+        .connect("sqlite::memory:")
+        .await
+        .unwrap();
+    crate::database::run_sqlite_migrations(&pool).await.unwrap();
+    sqlx::query(
+        "INSERT INTO users (id,username,password_hash,api_key) VALUES
+        ('like-a','like-a','sample','sample-a'), ('like-b','like-b','sample','sample-b')",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO archives (id,title,path,file_hash,file_size,page_count) VALUES
+        ('source','source','/source.cbz','source',1,10),
+        ('similar','similar','/similar.cbz','similar',1,10),
+        ('other','other','/other.cbz','other',1,10)",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO tags(id,namespace,name) VALUES
+        ('shared','general','sample interest'), ('metadata','artist','sample creator')",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO archive_tags(archive_id,tag_id) VALUES
+        ('source','shared'), ('similar','shared'), ('source','metadata')",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO user_archive_states(user_id,archive_id,liked) VALUES
+        ('like-a','source',1), ('like-b','source',0)",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let service = RandomService::new(pool.clone());
+    let mut similar = archive("similar");
+    similar.tags = vec![crate::models::tag::Tag {
+        id: "shared".into(),
+        namespace: "general".into(),
+        name: "sample interest".into(),
+        localized_name: None,
+    }];
+    let input = vec![similar.clone(), archive("other")];
+    let seeds = tag_seeds::positive_tag_seeds(&pool, "like-a")
+        .await
+        .unwrap();
+    assert_eq!(seeds.len(), 1);
+    assert!((seeds["shared"] - 1.0 / 9.0).abs() < f64::EPSILON);
+    assert!(tag_seeds::positive_tag_seeds(&pool, "like-b")
+        .await
+        .unwrap()
+        .is_empty());
+    let first = service
+        .score_candidates("like-a", input.clone(), None)
+        .await
+        .unwrap();
+    assert_eq!(first[0].tier, PreferenceTier::Unknown);
+    assert!(first[0].weight > first[1].weight);
+    assert!(
+        first[0].weight < 1.5,
+        "soft support must not dominate discovery"
+    );
+    let second = service
+        .score_candidates("like-b", input.clone(), None)
+        .await
+        .unwrap();
+    assert_eq!(second[0].weight, second[1].weight);
+    let recalled = service
+        .load_graph_recall_archives(
+            "like-a",
+            "admin",
+            &[],
+            &ArchiveFilters {
+                exclude_archive_ids: Some(vec!["source".into()]),
+                ..Default::default()
+            },
+            &[],
+            &["shared".into()],
+            &[],
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        recalled
+            .iter()
+            .map(|item| item.id.as_str())
+            .collect::<Vec<_>>(),
+        vec!["similar"]
+    );
+    assert!(service
+        .load_graph_recall_archives(
+            "like-a",
+            "user",
+            &[],
+            &ArchiveFilters::default(),
+            &[],
+            &["shared".into()],
+            &[]
+        )
+        .await
+        .unwrap()
+        .is_empty());
+    let source = weighted_graph::load_positive_source_archive_evidence(&pool, "like-a", &seeds)
+        .await
+        .unwrap();
+    assert_eq!(source.len(), 1);
+    assert_eq!(source[0].archive_id, "source");
+    assert!(
+        weighted_graph::load_positive_source_archive_evidence(&pool, "like-b", &seeds)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    // Other user's own like remains effective when the first user cancels.
+    sqlx::query("UPDATE user_archive_states SET liked=1 WHERE user_id='like-b'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE user_archive_states SET liked=0 WHERE user_id='like-a'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert!(tag_seeds::positive_tag_seeds(&pool, "like-a")
+        .await
+        .unwrap()
+        .is_empty());
+    let cancelled = service
+        .score_candidates("like-a", input.clone(), None)
+        .await
+        .unwrap();
+    assert_eq!(cancelled[0].weight, cancelled[1].weight);
+    assert!(tag_seeds::positive_tag_seeds(&pool, "like-b")
+        .await
+        .unwrap()
+        .contains_key("shared"));
+    assert!(
+        weighted_graph::load_positive_source_archive_evidence(&pool, "like-a", &seeds)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    // The source itself: current like wins weak exit but not manual deletion.
+    sqlx::query(
+        "INSERT INTO preference_feedback_aggregates
+        (user_id,archive_id,quick_exit,first_event_at,last_event_at)
+        VALUES ('like-b','source',1,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let source_score = service
+        .score_candidates("like-b", vec![archive("source")], None)
+        .await
+        .unwrap();
+    assert_eq!(source_score[0].tier, PreferenceTier::Keep);
+    sqlx::query("UPDATE preference_feedback_aggregates SET manual_delete=1 WHERE user_id='like-b'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let deleted = service
+        .score_candidates("like-b", vec![archive("source")], None)
+        .await
+        .unwrap();
+    assert_eq!(deleted[0].tier, PreferenceTier::Downrank);
+    assert!(tag_seeds::positive_tag_seeds(&pool, "like-b")
+        .await
+        .unwrap()
+        .is_empty());
+    assert!(
+        weighted_graph::load_positive_source_archive_evidence(&pool, "like-b", &seeds)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert!(first[0].weight * exposure_decay_multiplier(1.0) < first[1].weight);
+    assert_eq!(exposure_strength(0, 8, false), 0.0);
+}
+
+#[tokio::test]
+async fn stale_explicit_like_evidence_is_rejected_after_unlike_or_tag_change() {
+    let pool = sqlx::sqlite::SqlitePoolOptions::new()
+        .max_connections(1)
+        .connect("sqlite::memory:")
+        .await
+        .unwrap();
+    crate::database::run_sqlite_migrations(&pool).await.unwrap();
+    sqlx::query(
+        "INSERT INTO users(id,username,password_hash,api_key)
+        VALUES ('snapshot-user','snapshot-user','sample','sample')",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO archives(id,title,path,file_hash,file_size,page_count)
+        VALUES ('snapshot-archive','sample','/sample.cbz','hash',1,10)",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query("INSERT INTO tags(id,namespace,name) VALUES ('sample-tag','general','sample')")
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO archive_tags(archive_id,tag_id) VALUES ('snapshot-archive','sample-tag')",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO user_archive_states(user_id,archive_id,liked)
+        VALUES ('snapshot-user','snapshot-archive',1)",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let snapshot = tag_seeds::current_like_snapshot(&pool, "snapshot-user")
+        .await
+        .unwrap();
+    let evidence = serde_json::json!({"explicitLikeSnapshot":snapshot}).to_string();
+    assert!(tag_seeds::evidence_is_current(Some(&evidence), &snapshot));
+    sqlx::query(
+        "INSERT INTO archives(id,title,path,file_hash,file_size,page_count)
+        VALUES ('snapshot-target','target','/target.cbz','target-hash',1,10)",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let profile = serde_json::json!({"profileVersion":"profile-v1", "contentFingerprint":"target-hash",
+        "expectedPageCount":10,"actualPageCount":10,"sampledPageCount":10,"decodedPageCount":10,
+        "coverage":1.0,"features":[{"key":"tag:general:sample","value":1.0,"kind":"binary"}],"measurements":{}});
+    sqlx::query("INSERT INTO archive_content_profiles(id,archive_id,content_fingerprint,profile_version,status,profile_json,
+        expected_page_count,actual_page_count,sampled_page_count,decoded_page_count,coverage)
+        VALUES ('snapshot-profile','snapshot-target','target-hash','profile-v1','completed',?,10,10,10,10,1)")
+        .bind(profile.to_string()).execute(&pool).await.unwrap();
+    let conditions =
+        serde_json::json!({"all":[{"feature":"tag:general:sample","operator":"eq","value":1.0}]})
+            .to_string();
+    sqlx::query("INSERT INTO preference_rule_candidates(id,user_id,condition_key,conditions_json,status,evidence_state,
+        source,feature_kind,direction_probability,lift,evidence_json)
+        VALUES ('snapshot-candidate','snapshot-user','sample',?,'promoted','eligible','cold_start_v1','binary',0.99,0.5,?)")
+        .bind(&conditions).bind(&evidence).execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO preference_rules(id,user_id,name,rule_version,conditions_json,action,enabled,source)
+        VALUES ('snapshot-rule','snapshot-user','sample learned','sample-v1',?,'keep',1,'learned_cold_start')")
+        .bind(&conditions).execute(&pool).await.unwrap();
+    sqlx::query(
+        "INSERT INTO content_analyses(id,archive_id,status,result_json,content_fingerprint,prompt_version)
+        VALUES ('snapshot-analysis','snapshot-target','completed','{}','target-hash','sample-v1')",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query("INSERT INTO preference_rule_evaluations(id,analysis_id,rule_id,rule_version,matched,decision,matched_conditions_json)
+        VALUES ('snapshot-eval','snapshot-analysis','snapshot-rule','sample-v1',1,'keep','{}')")
+        .execute(&pool).await.unwrap();
+    let service = RandomService::new(pool.clone());
+    let live = service
+        .score_candidates("snapshot-user", vec![archive("snapshot-target")], None)
+        .await
+        .unwrap();
+    assert_eq!(live[0].tier, PreferenceTier::Keep);
+    sqlx::query("UPDATE tags SET name='changed sample' WHERE id='sample-tag'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let changed = tag_seeds::current_like_snapshot(&pool, "snapshot-user")
+        .await
+        .unwrap();
+    assert!(!tag_seeds::evidence_is_current(Some(&evidence), &changed));
+    let retagged = service
+        .score_candidates("snapshot-user", vec![archive("snapshot-target")], None)
+        .await
+        .unwrap();
+    assert_eq!(
+        retagged[0].tier,
+        PreferenceTier::Unknown,
+        "stale formal profile rule and stored AI evaluation must both retract"
+    );
+    assert!(tag_seeds::positive_tag_seeds(&pool, "snapshot-user")
+        .await
+        .unwrap()
+        .values()
+        .all(|strength| *strength <= 0.5));
+    sqlx::query("UPDATE user_archive_states SET liked=0")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let cancelled = tag_seeds::current_like_snapshot(&pool, "snapshot-user")
+        .await
+        .unwrap();
+    assert!(!tag_seeds::evidence_is_current(Some(&evidence), &cancelled));
+    let unliked = service
+        .score_candidates("snapshot-user", vec![archive("snapshot-target")], None)
+        .await
+        .unwrap();
+    assert_eq!(unliked[0].tier, PreferenceTier::Unknown);
+    assert!(tag_seeds::positive_tag_seeds(&pool, "snapshot-user")
+        .await
+        .unwrap()
+        .is_empty());
+}
+
 #[test]
 fn exploration_ratio_defaults_and_rejects_out_of_range_values() {
     let params = RandomArchiveParams {
@@ -594,7 +975,10 @@ async fn random_candidates_are_user_scoped_and_exclude_trash_and_paths() {
             "CREATE TABLE trash_entries (archive_id TEXT NOT NULL, status TEXT NOT NULL)",
             "CREATE TABLE user_paths (user_id TEXT NOT NULL, path TEXT NOT NULL)",
             "CREATE TABLE content_analyses (id TEXT PRIMARY KEY, archive_id TEXT NOT NULL, status TEXT NOT NULL, result_json TEXT, created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP)",
-            "CREATE TABLE preference_rules (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, rule_version TEXT NOT NULL, confidence_threshold REAL NOT NULL, preference_weight REAL NOT NULL DEFAULT 1.0, enabled INTEGER NOT NULL, auto_paused INTEGER NOT NULL, owner_role TEXT NOT NULL)",
+            "CREATE TABLE preference_rules (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, rule_version TEXT NOT NULL, confidence_threshold REAL NOT NULL, preference_weight REAL NOT NULL DEFAULT 1.0, enabled INTEGER NOT NULL, auto_paused INTEGER NOT NULL, owner_role TEXT NOT NULL, source TEXT NOT NULL DEFAULT 'manual', conditions_json TEXT NOT NULL DEFAULT '{}')",
+            "CREATE TABLE preference_rule_candidates(user_id TEXT,conditions_json TEXT,source TEXT,evidence_json TEXT)",
+            "CREATE TABLE user_archive_states(user_id TEXT,archive_id TEXT,liked INTEGER NOT NULL DEFAULT 0,new_cleared INTEGER NOT NULL DEFAULT 0)",
+            "CREATE TABLE recommendation_metadata_namespaces(policy_version TEXT,namespace TEXT)",
             "CREATE TABLE preference_rule_evaluations (id TEXT PRIMARY KEY, analysis_id TEXT NOT NULL, rule_id TEXT NOT NULL, rule_version TEXT NOT NULL, matched INTEGER NOT NULL, decision TEXT NOT NULL, matched_conditions_json TEXT NOT NULL)",
             "CREATE TABLE archive_dispositions (id TEXT PRIMARY KEY, archive_id TEXT NOT NULL, user_id TEXT NOT NULL, disposition TEXT NOT NULL, source TEXT NOT NULL DEFAULT 'user', confidence REAL, created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP)",
             "CREATE TABLE user_behavior_events (archive_id TEXT, user_id TEXT NOT NULL, event_type TEXT NOT NULL, occurred_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP)",

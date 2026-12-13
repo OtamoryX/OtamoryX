@@ -7,6 +7,7 @@ pub mod content_profile;
 pub mod embedding;
 pub mod identity;
 pub mod ocr;
+pub mod personal_state;
 pub mod preferences;
 pub mod recommendations;
 pub mod search;

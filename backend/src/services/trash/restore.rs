@@ -135,6 +135,7 @@ impl TrashService {
         restored.status = "restored".to_string();
         restored.restored_at = Some(Utc::now());
         notify_tag_cooccurrence_rebuild();
+        crate::services::preferences::learning::notify_preference_learning_worker();
         Ok(restored)
     }
 
@@ -305,6 +306,7 @@ impl TrashService {
 
         let result = async {
             let mut tx = self.pool.begin().await?;
+            let mut reverted_states = std::collections::HashMap::new();
             for member in active_members.iter().rev() {
                 let migration: VersionRelationMigration =
                     serde_json::from_str(&member.migration_snapshot_json)
@@ -314,7 +316,7 @@ impl TrashService {
                         "version cleanup operation does not contain a recoverable relation snapshot"
                     ));
                 }
-                revert_version_relations(&mut tx, &migration).await?;
+                revert_version_relations(&mut tx, &migration, &mut reverted_states).await?;
             }
             let mut restored = Vec::with_capacity(active_members.len());
             for member in &active_members {
@@ -358,6 +360,7 @@ impl TrashService {
             Ok(restored) => {
                 if !restored.is_empty() {
                     notify_tag_cooccurrence_rebuild();
+                    crate::services::preferences::learning::notify_preference_learning_worker();
                 }
                 Ok(restored)
             }

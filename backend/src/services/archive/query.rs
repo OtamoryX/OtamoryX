@@ -134,6 +134,14 @@ impl ArchiveQueryService {
             let archive_ids: Vec<String> = archives.iter().map(|a| a.id.clone()).collect();
             self.populate_archive_tags(&mut archives, &archive_ids)
                 .await?;
+            if let Some(user_id) = options.user_id.as_deref() {
+                crate::services::personal_state::hydrate_archive_tags(
+                    &self.db,
+                    user_id,
+                    &mut archives,
+                )
+                .await?;
+            }
         }
 
         let has_next = offset + limit < total as i64;
@@ -251,6 +259,8 @@ impl ArchiveQueryService {
             LEFT JOIN tag_localizations l
               ON l.tag_id = t.id AND l.locale = 'zh-Hans' AND l.status = 'completed'
             WHERE at.archive_id IN (SELECT value FROM json_each(?))
+              AND lower(trim(t.namespace)) != 'personal'
+              AND NOT (lower(trim(t.namespace)) = 'system' AND lower(trim(t.name)) = 'new')
             ORDER BY t.namespace, t.name
             "#,
         )
@@ -286,7 +296,7 @@ impl ArchiveQueryService {
     fn build_where_clause(
         &self,
         filters: &ArchiveFilters,
-        _options: &QueryOptions,
+        options: &QueryOptions,
     ) -> Result<(String, Vec<BindValue>)> {
         let mut conditions = Vec::new();
         let mut bind_values: Vec<BindValue> = Vec::new();
@@ -304,14 +314,35 @@ impl ArchiveQueryService {
         // Keep the exact concatenated API identity, including colon collisions.
         // The expression index only narrows lookup; the intersection still counts tag IDs.
         if let Some(tags) = &filters.tags {
-            if !tags.is_empty() {
-                let tag_placeholders = tags.iter().map(|_| "?").collect::<Vec<_>>().join(",");
-                let tag_count = tags.len();
+            let mut content_tags = Vec::new();
+            for tag in tags.iter().collect::<HashSet<_>>() {
+                if matches!(tag.as_str(), "personal:new" | "personal:liked") {
+                    if let Some(user_id) = options.user_id.as_deref() {
+                        let predicate = if tag == "personal:liked" {
+                            "EXISTS (SELECT 1 FROM user_archive_states personal_state WHERE personal_state.archive_id = a.id AND personal_state.user_id = ? AND personal_state.liked = 1)"
+                        } else {
+                            "NOT EXISTS (SELECT 1 FROM user_archive_states personal_state WHERE personal_state.archive_id = a.id AND personal_state.user_id = ? AND personal_state.new_cleared = 1)"
+                        };
+                        conditions.push(predicate.to_string());
+                        bind_values.push(BindValue::String(user_id.to_string()));
+                    } else {
+                        conditions.push("1 = 0".to_string());
+                    }
+                } else {
+                    content_tags.push(tag);
+                }
+            }
+            if !content_tags.is_empty() {
+                let tag_placeholders = content_tags
+                    .iter()
+                    .map(|_| "?")
+                    .collect::<Vec<_>>()
+                    .join(",");
                 conditions.push(format!(
-                    "a.id IN (SELECT at.archive_id FROM archive_tags at INNER JOIN tags t ON at.tag_id = t.id WHERE (t.namespace || ':' || t.name) IN ({}) GROUP BY at.archive_id HAVING COUNT(DISTINCT t.id) = {})",
-                    tag_placeholders, tag_count
+                    "a.id IN (SELECT at.archive_id FROM archive_tags at INNER JOIN tags t ON at.tag_id = t.id WHERE (t.namespace || ':' || t.name) IN ({}) AND lower(trim(t.namespace)) != 'personal' AND NOT (lower(trim(t.namespace)) = 'system' AND lower(trim(t.name)) = 'new') GROUP BY at.archive_id HAVING COUNT(DISTINCT t.id) = {})",
+                    tag_placeholders, content_tags.len()
                 ));
-                for tag in tags {
+                for tag in content_tags {
                     bind_values.push(BindValue::String(tag.clone()));
                 }
             }

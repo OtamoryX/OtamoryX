@@ -111,13 +111,16 @@ api.interceptors.request.use((config) => {
     config.headers.Authorization = `Bearer ${apiKey}`;
   }
   return config;
-});
+}, (error) => { throw error; }, { synchronous: true });
 
 // 响应拦截器 - 处理认证错误
 api.interceptors.response.use(
   (response) => response,
   (error) => {
-    if (error.response?.status === 401) {
+    const currentKey = localStorage.getItem('apiKey');
+    const requestKey = error.config?.headers?.Authorization;
+    // A delayed failure from the previous account must not log out the current one.
+    if (error.response?.status === 401 && (!requestKey || requestKey === `Bearer ${currentKey}`)) {
       localStorage.removeItem("apiKey");
 
       // 认证过期时保留当前页面，完整刷新后由登录页恢复目标路由。
@@ -270,6 +273,14 @@ export const cleanupVersions = async (
       deleteArchiveIds,
     },
   );
+  return response.data;
+};
+
+export const setArchiveLike = async (
+  archiveId: string,
+  liked: boolean,
+): Promise<{ liked: boolean; version: number }> => {
+  const response = await api.put(`/archives/${encodeURIComponent(archiveId)}/like`, { liked });
   return response.data;
 };
 

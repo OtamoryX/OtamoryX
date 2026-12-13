@@ -287,6 +287,15 @@ pub async fn list_version_groups(
         }
         visible.push(group);
     }
+    let mut archives = visible
+        .iter_mut()
+        .flat_map(|group: &mut crate::models::VersionGroup| {
+            group.members.iter_mut().map(|member| &mut member.archive)
+        })
+        .collect::<Vec<_>>();
+    crate::services::personal_state::hydrate_archive_refs(&pool, &auth.user_id, &mut archives)
+        .await
+        .map_err(internal_error)?;
     Ok(Json(visible))
 }
 
@@ -334,6 +343,14 @@ pub async fn get_collection(
         .await
         .map_err(internal_error)?;
     detail.collection.progress_percentage = progress.get(&detail.collection.id).copied();
+    let mut archives = detail
+        .members
+        .iter_mut()
+        .map(|member| &mut member.archive)
+        .collect::<Vec<_>>();
+    crate::services::personal_state::hydrate_archive_refs(&pool, &auth.user_id, &mut archives)
+        .await
+        .map_err(internal_error)?;
     Ok(Json(detail))
 }
 
@@ -341,7 +358,14 @@ pub async fn list_review_items(
     State(pool): State<Pool<Sqlite>>,
     axum::extract::Extension(auth): axum::extract::Extension<AuthInfo>,
 ) -> Result<Json<Vec<crate::models::CollectionReviewItem>>, StatusCode> {
-    let items = collections::list_review_items(&pool)
+    let mut items = collections::list_review_items(&pool)
+        .await
+        .map_err(internal_error)?;
+    let mut archives = items
+        .iter_mut()
+        .map(|item| &mut item.archive)
+        .collect::<Vec<_>>();
+    crate::services::personal_state::hydrate_archive_refs(&pool, &auth.user_id, &mut archives)
         .await
         .map_err(internal_error)?;
     if items.is_empty() || auth.role == "admin" {

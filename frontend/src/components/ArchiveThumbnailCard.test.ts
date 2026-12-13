@@ -2,6 +2,7 @@
 
 import { flushPromises, mount } from "@vue/test-utils";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { QueryClient, VueQueryPlugin } from '@tanstack/vue-query';
 import ArchiveThumbnailCard from "./ArchiveThumbnailCard.vue";
 import type { Archive } from "@/types/api";
 
@@ -22,7 +23,7 @@ const archive: Archive = {
   updatedAt: "2026-11-20T08:00:00Z",
   tags: [
     { id: "tag-nature", namespace: "genre", name: "nature", localizedName: "自然" },
-    { id: "tag-new", namespace: "system", name: "new" },
+    { id: "personal-new", namespace: "personal", name: "new" },
   ],
 };
 
@@ -39,7 +40,7 @@ afterEach(() => {
 
 describe("ArchiveThumbnailCard accessible interactions", () => {
   it("provides a named native button for opening the book", async () => {
-    const wrapper = mount(ArchiveThumbnailCard, { props: { archive } });
+    const wrapper = mount(ArchiveThumbnailCard, { props: { archive }, global: { plugins: [[VueQueryPlugin, { queryClient: new QueryClient() }]] } });
     const open = wrapper.get('button[aria-label="阅读 山间手记 第一卷"]');
     await open.trigger("click");
     expect(wrapper.emitted("click")).toHaveLength(1);
@@ -47,15 +48,15 @@ describe("ArchiveThumbnailCard accessible interactions", () => {
   });
 
   it("keeps tag filtering separate from opening the book", async () => {
-    const wrapper = mount(ArchiveThumbnailCard, { props: { archive } });
+    const wrapper = mount(ArchiveThumbnailCard, { props: { archive }, global: { plugins: [[VueQueryPlugin, { queryClient: new QueryClient() }]] } });
     await wrapper.get('button[aria-label="按标签筛选：题材:自然"]').trigger("click");
     expect(wrapper.emitted("tag-click")?.[0]).toEqual([archive.tags[0]]);
     expect(wrapper.emitted("click")).toBeUndefined();
     wrapper.unmount();
   });
 
-  it("uses a readable new-item label without listing the system tag", () => {
-    const wrapper = mount(ArchiveThumbnailCard, { props: { archive } });
+  it("uses a readable new-item label without listing the personal tag", () => {
+    const wrapper = mount(ArchiveThumbnailCard, { props: { archive }, global: { plugins: [[VueQueryPlugin, { queryClient: new QueryClient() }]] } });
     expect(wrapper.text()).toContain("新入库");
     expect(wrapper.text()).not.toContain("NEW");
     expect(wrapper.findAll(".tag-chip")).toHaveLength(1);
@@ -63,7 +64,7 @@ describe("ArchiveThumbnailCard accessible interactions", () => {
   });
 
   it("shows a fallback after a broken image and releases its blob", async () => {
-    const wrapper = mount(ArchiveThumbnailCard, { props: { archive } });
+    const wrapper = mount(ArchiveThumbnailCard, { props: { archive }, global: { plugins: [[VueQueryPlugin, { queryClient: new QueryClient() }]] } });
     await flushPromises();
     await wrapper.get("img").trigger("error");
     expect(wrapper.find("img").exists()).toBe(false);
@@ -73,7 +74,7 @@ describe("ArchiveThumbnailCard accessible interactions", () => {
   });
 
   it("releases the thumbnail on unmount", async () => {
-    const wrapper = mount(ArchiveThumbnailCard, { props: { archive } });
+    const wrapper = mount(ArchiveThumbnailCard, { props: { archive }, global: { plugins: [[VueQueryPlugin, { queryClient: new QueryClient() }]] } });
     await flushPromises();
     wrapper.unmount();
     expect(revokeObjectURL).toHaveBeenCalledWith("blob:sample-cover");
@@ -82,7 +83,7 @@ describe("ArchiveThumbnailCard accessible interactions", () => {
   it("releases a thumbnail that resolves after unmount", async () => {
     let resolve!: (value: string) => void;
     mocks.getArchiveThumbnail.mockReturnValue(new Promise<string>((done) => { resolve = done; }));
-    const wrapper = mount(ArchiveThumbnailCard, { props: { archive } });
+    const wrapper = mount(ArchiveThumbnailCard, { props: { archive }, global: { plugins: [[VueQueryPlugin, { queryClient: new QueryClient() }]] } });
     wrapper.unmount();
     resolve("blob:late-cover");
     await flushPromises();

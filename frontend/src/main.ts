@@ -5,6 +5,9 @@ import App from "./App.vue";
 import router from "./router";
 import { useAuthStore } from "@/stores/auth";
 import { i18n } from "@/i18n";
+import { bindAccountCache } from '@/utils/accountCache';
+import { useReaderStore } from '@/stores/reader';
+import { useLibraryStore } from '@/stores/library';
 import "./assets/main.css";
 
 const app = createApp(App);
@@ -27,6 +30,12 @@ const queryClient = new QueryClient({
       retry: 1,
     },
   },
+});
+
+// Personal data must not survive logout/account changes, including in-flight requests.
+bindAccountCache(queryClient, useAuthStore(pinia), () => {
+  useReaderStore(pinia).resetReader();
+  useLibraryStore(pinia).selectCategory(null);
 });
 
 // 注册插件

@@ -81,6 +81,9 @@ struct FeedbackAggregate {
     profile_coverage: f64,
     profile_version: String,
     features: Vec<ContentProfileFeature>,
+    // Read from authoritative personal state on every rebuild, never accumulated from events.
+    currently_liked: bool,
+    has_implicit_feedback: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -238,7 +241,7 @@ impl PreferenceLearningService {
              FROM user_behavior_events event
              WHERE event.event_type IN
                 ('open','page_turn','exit','continue_reading','repeat_open',
-                 'manual_delete','restore','rule_correction')
+                 'manual_delete','restore','rule_correction','like','unlike')
                AND event.occurred_at >= (
                    SELECT cold_start_started_at FROM preference_learning_state WHERE id = 'default'
                )",
@@ -262,7 +265,7 @@ impl PreferenceLearningService {
              WHERE event.id = ? AND event.user_id = ?
                AND event.event_type IN
                   ('open','page_turn','exit','continue_reading','repeat_open',
-                   'manual_delete','restore','rule_correction')
+                   'manual_delete','restore','rule_correction','like','unlike')
                AND event.occurred_at >= (
                    SELECT cold_start_started_at FROM preference_learning_state WHERE id = 'default'
                )",
@@ -460,6 +463,16 @@ impl PreferenceLearningService {
             return Ok(());
         };
         let event_type: String = event.get("event_type");
+        if matches!(event_type.as_str(), "like" | "unlike") {
+            // Explicit state is reversible. Never increment implicit metrics, refresh their
+            // timestamps, or attribute a persistent graph-edge outcome from a state toggle.
+            if event_type == "like" {
+                crate::services::ContentProfileService::new(self.pool.clone())
+                    .enqueue_for_trigger(&archive_id, &event_type)
+                    .await?;
+            }
+            return self.rebuild_for_user(user_id, None).await;
+        }
         let metadata: Value =
             serde_json::from_str(event.get::<String, _>("metadata_json").as_str())
                 .unwrap_or_else(|_| json!({}));
@@ -739,8 +752,10 @@ impl PreferenceLearningService {
     /// useful without replaying the old event log.
     pub async fn rebuild_for_archive(&self, archive_id: &str) -> Result<()> {
         let users: Vec<String> = sqlx::query_scalar(
-            "SELECT DISTINCT user_id FROM preference_feedback_aggregates WHERE archive_id = ?",
+            "SELECT user_id FROM preference_feedback_aggregates WHERE archive_id = ?
+             UNION SELECT user_id FROM user_archive_states WHERE archive_id = ? AND liked = 1",
         )
+        .bind(archive_id)
         .bind(archive_id)
         .fetch_all(&self.pool)
         .await?;
@@ -754,8 +769,10 @@ impl PreferenceLearningService {
     /// This keeps a metadata change in canonicalization from recalculating ordinary learned rules.
     pub async fn rebuild_observing_for_archive(&self, archive_id: &str) -> Result<()> {
         let users: Vec<String> = sqlx::query_scalar(
-            "SELECT DISTINCT user_id FROM preference_feedback_aggregates WHERE archive_id = ?",
+            "SELECT user_id FROM preference_feedback_aggregates WHERE archive_id = ?
+             UNION SELECT user_id FROM user_archive_states WHERE archive_id = ? AND liked = 1",
         )
+        .bind(archive_id)
         .bind(archive_id)
         .fetch_all(&self.pool)
         .await?;
@@ -771,6 +788,9 @@ impl PreferenceLearningService {
         user_id: &str,
         feature_kind_filter: Option<&str>,
     ) -> Result<()> {
+        let like_snapshot =
+            crate::services::recommendations::tag_seeds::current_like_snapshot(&self.pool, user_id)
+                .await?;
         let rows = sqlx::query(
             "SELECT f.user_id, f.archive_id, f.open_count, f.page_turn_count, f.exit_count,
                     f.continue_count, f.repeat_open_count, f.restore_count, f.correction_count,
@@ -823,10 +843,6 @@ impl PreferenceLearningService {
         .bind(CONTENT_PROFILE_VERSION)
         .fetch_all(&self.pool)
         .await?;
-        if rows.is_empty() {
-            return Ok(());
-        }
-
         let mut aggregates = Vec::with_capacity(rows.len());
         for row in rows {
             let document: ArchiveContentProfileDocument =
@@ -873,10 +889,75 @@ impl PreferenceLearningService {
                     .into_iter()
                     .filter(|feature| feature.kind != CANONICAL_THEME_FEATURE_KIND)
                     .collect(),
+                currently_liked: false,
+                has_implicit_feedback: true,
             });
         }
-        if aggregates.is_empty() {
-            return Ok(());
+        // Merge by archive rather than appending a second like sample. Profiles can arrive
+        // later; the immediate same-tag path does not depend on their readiness.
+        let liked_ids: Vec<String> = sqlx::query_scalar(
+            "SELECT state.archive_id FROM user_archive_states state
+             JOIN archives archive ON archive.id = state.archive_id
+             WHERE state.user_id = ? AND state.liked = 1",
+        )
+        .bind(user_id)
+        .fetch_all(&self.pool)
+        .await?;
+        for archive_id in liked_ids {
+            if let Some(aggregate) = aggregates
+                .iter_mut()
+                .find(|item| item.archive_id == archive_id)
+            {
+                aggregate.currently_liked = true;
+                // Current tag metadata can change before the profile worker catches up.
+                if let Some(mut document) = self.load_profile(&archive_id).await? {
+                    document
+                        .features
+                        .retain(|feature| !feature.key.starts_with("tag:"));
+                    crate::services::content_profile::append_tag_features(
+                        &self.pool,
+                        &archive_id,
+                        &mut document,
+                    )
+                    .await?;
+                    aggregate.features = document
+                        .features
+                        .into_iter()
+                        .filter(|feature| feature.kind != CANONICAL_THEME_FEATURE_KIND)
+                        .collect();
+                }
+            } else if let Some(mut document) = self.load_profile(&archive_id).await? {
+                document
+                    .features
+                    .retain(|feature| !feature.key.starts_with("tag:"));
+                crate::services::content_profile::append_tag_features(
+                    &self.pool,
+                    &archive_id,
+                    &mut document,
+                )
+                .await?;
+                let manual_delete: i64 = sqlx::query_scalar(
+                    "SELECT COALESCE((SELECT manual_delete FROM preference_feedback_aggregates
+                      WHERE user_id = ? AND archive_id = ?), 0)",
+                )
+                .bind(user_id)
+                .bind(&archive_id)
+                .fetch_one(&self.pool)
+                .await?;
+                aggregates.push(FeedbackAggregate {
+                    archive_id,
+                    currently_liked: true,
+                    manual_delete,
+                    profile_coverage: document.coverage,
+                    profile_version: CONTENT_PROFILE_VERSION.to_string(),
+                    features: document
+                        .features
+                        .into_iter()
+                        .filter(|feature| feature.kind != CANONICAL_THEME_FEATURE_KIND)
+                        .collect(),
+                    ..Default::default()
+                });
+            }
         }
 
         let metadata_namespaces =
@@ -888,19 +969,40 @@ impl PreferenceLearningService {
         let mut stats: HashMap<String, CandidateStats> = HashMap::new();
         let mut baseline_positive = 0.0;
         let mut baseline_negative = 0.0;
+        let mut tag_baseline_positive = 0.0;
+        let mut tag_baseline_negative = 0.0;
         for aggregate in &aggregates {
             let outcome = outcome_for_aggregate(aggregate);
             let visibility_weight = visibility_weight(aggregate.visibility_confidence);
             let decay = decayed_score(aggregate.last_event_at, now);
-            let positive_score = outcome.positive_score * visibility_weight * decay;
-            let negative_score = outcome.negative_score * visibility_weight * decay;
-            baseline_positive += positive_score;
-            baseline_negative += negative_score;
+            let implicit_positive = outcome.positive_score * visibility_weight * decay;
+            let implicit_negative = outcome.negative_score * visibility_weight * decay;
+            let current_like = aggregate.currently_liked && aggregate.manual_delete == 0;
+            let tag_positive = if current_like {
+                implicit_positive.max(1.0)
+            } else {
+                implicit_positive
+            };
+            let tag_negative = if current_like { 0.0 } else { implicit_negative };
+            baseline_positive += implicit_positive;
+            baseline_negative += implicit_negative;
+            tag_baseline_positive += tag_positive;
+            tag_baseline_negative += tag_negative;
             for feature in &aggregate.features {
                 if feature_kind_filter.is_some_and(|kind| feature.kind != kind) {
                     continue;
                 }
                 let (condition_key, conditions) = feature_condition(feature);
+                let ordinary_tag = feature.kind == "binary"
+                    && condition_is_ordinary_tag(&conditions, &metadata_namespaces);
+                if !ordinary_tag && !aggregate.has_implicit_feedback {
+                    continue;
+                }
+                let (positive_score, negative_score) = if ordinary_tag {
+                    (tag_positive, tag_negative)
+                } else {
+                    (implicit_positive, implicit_negative)
+                };
                 let candidate = stats.entry(condition_key.clone()).or_insert_with(|| {
                     CandidateStats::new(
                         condition_key,
@@ -940,9 +1042,62 @@ impl PreferenceLearningService {
         }
         let baseline_total = (baseline_positive + baseline_negative).max(1.0);
         let baseline_net = (baseline_positive - baseline_negative) / baseline_total;
+        let tag_baseline_net = (tag_baseline_positive - tag_baseline_negative)
+            / (tag_baseline_positive + tag_baseline_negative).max(1.0);
+        let stale = sqlx::query(
+            "SELECT condition_key, conditions_json, feature_kind FROM preference_rule_candidates
+             WHERE user_id = ? AND source = ?",
+        )
+        .bind(user_id)
+        .bind(CANDIDATE_SOURCE)
+        .fetch_all(&self.pool)
+        .await?;
+        for row in stale {
+            let key: String = row.get("condition_key");
+            if !stats.contains_key(&key)
+                && feature_kind_filter.is_none_or(|kind| {
+                    row.get::<Option<String>, _>("feature_kind").as_deref() == Some(kind)
+                })
+            {
+                let conditions: Value =
+                    serde_json::from_str(row.get::<String, _>("conditions_json").as_str())?;
+                self.disable_rule(user_id, &conditions).await?;
+                sqlx::query("DELETE FROM preference_rule_candidates WHERE user_id = ? AND source = ? AND condition_key = ?")
+                    .bind(user_id).bind(CANDIDATE_SOURCE).bind(key).execute(&self.pool).await?;
+            }
+        }
         for candidate in stats.values() {
-            self.persist_candidate(user_id, candidate, baseline_net, &metadata_namespaces, now)
-                .await?;
+            self.persist_candidate(
+                user_id,
+                candidate,
+                baseline_net,
+                tag_baseline_net,
+                &metadata_namespaces,
+                now,
+                aggregates
+                    .iter()
+                    .any(|item| item.currently_liked && item.manual_delete == 0)
+                    .then_some(&like_snapshot),
+            )
+            .await?;
+        }
+        if feature_kind_filter.is_none() {
+            // Orphaned auto rules must not survive loss of their final supporting archive.
+            // Manual/system rules have a different source and are deliberately untouched.
+            sqlx::query(
+                "UPDATE preference_rules SET enabled = 0, updated_at = CURRENT_TIMESTAMP
+                WHERE user_id = ? AND source = ? AND NOT EXISTS (
+                    SELECT 1 FROM preference_rule_candidates candidate
+                    WHERE candidate.user_id = preference_rules.user_id
+                      AND candidate.conditions_json = preference_rules.conditions_json
+                      AND candidate.source = ? AND candidate.status = 'promoted'
+                      AND candidate.evidence_state = 'eligible')",
+            )
+            .bind(user_id)
+            .bind(LEARNED_RULE_SOURCE)
+            .bind(CANDIDATE_SOURCE)
+            .execute(&self.pool)
+            .await?;
         }
         Ok(())
     }
@@ -952,9 +1107,17 @@ impl PreferenceLearningService {
         user_id: &str,
         candidate: &CandidateStats,
         baseline_net: f64,
+        tag_baseline_net: f64,
         metadata_namespaces: &HashSet<String>,
         now: DateTime<Utc>,
+        like_snapshot: Option<&Value>,
     ) -> Result<()> {
+        let ordinary_tag = is_ordinary_tag_candidate(candidate, metadata_namespaces);
+        let baseline_net = if ordinary_tag {
+            tag_baseline_net
+        } else {
+            baseline_net
+        };
         let total = (candidate.positive_score + candidate.negative_score).max(1.0);
         let net = (candidate.positive_score - candidate.negative_score) / total;
         let lift = net - baseline_net;
@@ -999,7 +1162,7 @@ impl PreferenceLearningService {
             .take(100)
             .cloned()
             .collect();
-        let evidence = json!({
+        let mut evidence = json!({
             "algorithmVersion": COLD_START_VERSION,
             "independentArchiveCount": unique_archive_count,
             "informativeResultCount": candidate.informative_result_count,
@@ -1051,6 +1214,13 @@ impl PreferenceLearningService {
                 "algorithmVariantCounts": &candidate.algorithm_variant_counts,
             },
         });
+        if ordinary_tag {
+            // A tag candidate also depends on the explicit tag-population baseline. Numeric
+            // evidence and its implicit baseline never depend on current like state.
+            if let Some(snapshot) = like_snapshot {
+                evidence["explicitLikeSnapshot"] = snapshot.clone();
+            }
+        }
         let evidence_json = serde_json::to_string(&evidence)?;
         let sample_archives_json = serde_json::to_string(&sample_archives)?;
         let id = Uuid::new_v4().to_string();
@@ -1395,6 +1565,7 @@ pub(crate) fn condition_is_ordinary_tag(
         return false;
     };
     !name.trim().is_empty()
+        && !namespace.trim().eq_ignore_ascii_case("personal")
         && !is_system_managed_theme_namespace(namespace)
         && !metadata_namespaces.contains(&namespace.trim().to_ascii_lowercase())
 }
@@ -1851,6 +2022,206 @@ mod tests {
         .execute(pool)
         .await
         .expect("behavior event should be inserted");
+    }
+
+    #[tokio::test]
+    async fn like_events_use_current_state_without_pumping_or_mutating_implicit_history() {
+        let pool = learning_test_pool(true).await;
+        sqlx::query(
+            "INSERT INTO tags(id,namespace,name) VALUES ('current-tag','general','sample signal')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO archive_tags(archive_id,tag_id) VALUES ('archive-1','current-tag')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query("INSERT INTO user_archive_states(user_id,archive_id,liked) VALUES ('user-1','archive-1',1)")
+            .execute(&pool).await.unwrap();
+        insert_event(&pool, "like-1", "like", None).await;
+        let service = PreferenceLearningService::new(pool.clone());
+        service.process_event("like-1", "user-1").await.unwrap();
+        let candidates = service.list_candidates("user-1").await.unwrap();
+        let tag = candidates
+            .iter()
+            .find(|item| item.condition_key.contains("tag:general:sample signal"))
+            .unwrap();
+        assert_eq!(tag.positive_support, 1);
+        assert_eq!(tag.positive_score, 1.0);
+        assert!(
+            candidates
+                .iter()
+                .all(|item| item.feature_kind.as_deref() == Some("binary")),
+            "like-only archives supply ordinary tags, never numeric/profile evidence"
+        );
+        assert!(
+            !candidates
+                .iter()
+                .any(|item| item.condition_key.contains("tag:general:clothing")),
+            "must use live tags, not stale profile tags"
+        );
+        service.process_event("like-1", "user-1").await.unwrap();
+        let repeated = service.list_candidates("user-1").await.unwrap();
+        let repeated_tag = repeated
+            .iter()
+            .find(|item| item.condition_key == tag.condition_key)
+            .unwrap();
+        assert_eq!(repeated_tag.positive_support, 1);
+        assert_eq!(repeated_tag.positive_score, tag.positive_score);
+        let aggregates: i64 =
+            sqlx::query_scalar("SELECT COUNT(*) FROM preference_feedback_aggregates")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(
+            aggregates, 0,
+            "likes must not manufacture implicit reading metrics"
+        );
+        sqlx::query("INSERT INTO preference_rules(id,user_id,name,rule_version,conditions_json,action,source,enabled)
+            VALUES ('manual-survivor','user-1','sample manual','v1',?,'keep','manual',1),
+                   ('auto-stale','user-1','sample auto','v1',?,'keep','learned_cold_start',1)")
+            .bind(tag.conditions.to_string()).bind(tag.conditions.to_string())
+            .execute(&pool).await.unwrap();
+        sqlx::query("UPDATE user_archive_states SET liked=0 WHERE user_id='user-1'")
+            .execute(&pool)
+            .await
+            .unwrap();
+        // Delayed like processed after unlike sees current authoritative state, not event order.
+        service.process_event("like-1", "user-1").await.unwrap();
+        assert!(service.list_candidates("user-1").await.unwrap().is_empty());
+        let flags: Vec<(String, i64)> =
+            sqlx::query_as("SELECT id,enabled FROM preference_rules ORDER BY id")
+                .fetch_all(&pool)
+                .await
+                .unwrap();
+        assert_eq!(
+            flags,
+            vec![("auto-stale".into(), 0), ("manual-survivor".into(), 1)]
+        );
+        let factor_count: i64 =
+            sqlx::query_scalar("SELECT COUNT(*) FROM tag_relation_user_factors")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(factor_count, 0);
+
+        insert_event(&pool, "implicit-open", "open", Some(1)).await;
+        service
+            .process_event("implicit-open", "user-1")
+            .await
+            .unwrap();
+        let before: String = sqlx::query_scalar("SELECT json_array(open_count,page_turn_count,quick_exit,manual_delete,last_event_at,first_event_at) FROM preference_feedback_aggregates")
+            .fetch_one(&pool).await.unwrap();
+        sqlx::query("UPDATE user_archive_states SET liked=1")
+            .execute(&pool)
+            .await
+            .unwrap();
+        service.process_event("like-1", "user-1").await.unwrap();
+        sqlx::query("UPDATE user_archive_states SET liked=0")
+            .execute(&pool)
+            .await
+            .unwrap();
+        insert_event(&pool, "unlike-1", "unlike", None).await;
+        service.process_event("unlike-1", "user-1").await.unwrap();
+        let after: String = sqlx::query_scalar("SELECT json_array(open_count,page_turn_count,quick_exit,manual_delete,last_event_at,first_event_at) FROM preference_feedback_aggregates")
+            .fetch_one(&pool).await.unwrap();
+        assert_eq!(before, after);
+        assert!(service
+            .list_candidates("user-1")
+            .await
+            .unwrap()
+            .iter()
+            .all(|item| item.positive_score == 0.0));
+    }
+
+    #[tokio::test]
+    async fn deep_read_evidence_is_not_weakened_by_a_current_like() {
+        let pool = learning_test_pool(true).await;
+        sqlx::query("INSERT INTO tags(id,namespace,name) VALUES ('deep-tag','general','clothing')")
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO archive_tags(archive_id,tag_id) VALUES ('archive-1','deep-tag')")
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO preference_feedback_aggregates(user_id,archive_id,effective_read,deep_read,
+            completed_read,max_progress_ratio,first_event_at,last_event_at)
+            VALUES ('user-1','archive-1',1,1,1,1.0,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)")
+            .execute(&pool).await.unwrap();
+        let service = PreferenceLearningService::new(pool.clone());
+        service.rebuild_for_user("user-1", None).await.unwrap();
+        let before = service
+            .list_candidates("user-1")
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|item| item.condition_key.contains("tag:general:clothing"))
+            .unwrap();
+        assert!(before.positive_score > 1.0);
+        sqlx::query("INSERT INTO user_archive_states(user_id,archive_id,liked) VALUES ('user-1','archive-1',1)")
+            .execute(&pool).await.unwrap();
+        service.rebuild_for_user("user-1", None).await.unwrap();
+        let after = service
+            .list_candidates("user-1")
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|item| item.condition_key == before.condition_key)
+            .unwrap();
+        assert!(
+            (after.positive_score - before.positive_score).abs() < 0.00001,
+            "only natural timestamp decay may differ between rebuilds"
+        );
+        assert_eq!(after.positive_support, before.positive_support);
+    }
+
+    #[tokio::test]
+    async fn missing_like_profile_never_blocks_unlike_cleanup_and_profile_ready_rebuilds_state() {
+        let pool = learning_test_pool(false).await;
+        sqlx::query("INSERT INTO user_archive_states(user_id,archive_id,liked) VALUES ('user-1','archive-1',1)")
+            .execute(&pool).await.unwrap();
+        insert_event(&pool, "missing-like", "like", None).await;
+        let service = PreferenceLearningService::new(pool.clone());
+        assert!(service
+            .enqueue_event("missing-like", "user-1")
+            .await
+            .unwrap());
+        assert!(service.process_next_queued().await.unwrap());
+        assert!(service.list_candidates("user-1").await.unwrap().is_empty());
+        let status: String = sqlx::query_scalar(
+            "SELECT status FROM preference_learning_events WHERE behavior_event_id='missing-like'",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(status, "completed");
+        insert_completed_profile(&pool).await;
+        sqlx::query(
+            "INSERT INTO tags(id,namespace,name) VALUES ('ready-tag','general','sample ready')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query("INSERT INTO archive_tags(archive_id,tag_id) VALUES ('archive-1','ready-tag')")
+            .execute(&pool)
+            .await
+            .unwrap();
+        service.rebuild_for_archive("archive-1").await.unwrap();
+        assert!(!service.list_candidates("user-1").await.unwrap().is_empty());
+        sqlx::query("UPDATE user_archive_states SET liked=0")
+            .execute(&pool)
+            .await
+            .unwrap();
+        insert_event(&pool, "missing-unlike", "unlike", None).await;
+        service
+            .process_event("missing-unlike", "user-1")
+            .await
+            .unwrap();
+        assert!(service.list_candidates("user-1").await.unwrap().is_empty());
     }
 
     #[test]
@@ -2372,6 +2743,64 @@ mod tests {
                 .unwrap(),
             1
         );
+    }
+
+    #[tokio::test]
+    async fn liked_reload_does_not_reintroduce_retired_canonical_theme_features() {
+        let pool = learning_test_pool(false).await;
+        let theme = ContentProfileFeature {
+            key: "theme:retired".to_string(),
+            value: 1.0,
+            kind: CANONICAL_THEME_FEATURE_KIND.to_string(),
+        };
+        let (theme_key, _) = feature_condition(&theme);
+        let profile_json = serde_json::to_string(&ArchiveContentProfileDocument {
+            profile_version: CONTENT_PROFILE_VERSION.to_string(),
+            content_fingerprint: "archive-1-hash".to_string(),
+            expected_page_count: 24,
+            actual_page_count: 24,
+            sampled_page_count: 1,
+            decoded_page_count: 1,
+            coverage: 1.0,
+            features: vec![theme],
+            measurements: json!({}),
+        })
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO archive_content_profiles
+             (id, archive_id, content_fingerprint, profile_version, status, profile_json,
+              expected_page_count, actual_page_count, sampled_page_count, decoded_page_count,
+              coverage, method_json, completed_at)
+             VALUES ('liked-profile', 'archive-1', 'archive-1-hash', ?, 'completed', ?,
+                     24, 24, 1, 1, 1.0, '{}', CURRENT_TIMESTAMP)",
+        )
+        .bind(CONTENT_PROFILE_VERSION)
+        .bind(profile_json)
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO preference_feedback_aggregates
+             (user_id, archive_id, effective_read, first_event_at, last_event_at)
+             VALUES ('user-1', 'archive-1', 1, datetime('now'), datetime('now'))",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query("INSERT INTO user_archive_states(user_id,archive_id,liked) VALUES ('user-1','archive-1',1)")
+            .execute(&pool)
+            .await
+            .unwrap();
+        PreferenceLearningService::new(pool.clone())
+            .rebuild_for_user("user-1", None)
+            .await
+            .unwrap();
+        assert!(!PreferenceLearningService::new(pool.clone())
+            .list_candidates("user-1")
+            .await
+            .unwrap()
+            .iter()
+            .any(|candidate| candidate.condition_key == theme_key));
     }
 
     #[tokio::test]

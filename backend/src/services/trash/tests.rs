@@ -4,6 +4,228 @@ use sqlx::sqlite::SqlitePoolOptions;
 use std::path::{Path, PathBuf};
 use uuid::Uuid;
 
+async fn install_personal_state_schema(pool: &Pool<Sqlite>) {
+    sqlx::raw_sql("CREATE TABLE users (id TEXT PRIMARY KEY); INSERT INTO users VALUES ('u1'), ('u2');
+        ALTER TABLE categories ADD COLUMN search_criteria TEXT;
+        CREATE TABLE user_behavior_events (id TEXT PRIMARY KEY, user_id TEXT, archive_id TEXT, event_type TEXT, event_key TEXT, metadata_json TEXT, occurred_at DATETIME, created_at DATETIME, UNIQUE(user_id,event_key));
+        CREATE TABLE preference_learning_events (id TEXT PRIMARY KEY, behavior_event_id TEXT UNIQUE, user_id TEXT);
+        -- Minimal stand-ins for tag-dependent tables the production migration cleans up.
+        CREATE TABLE tag_localizations (tag_id TEXT);
+        CREATE TABLE plugin_tags (tag_id TEXT);
+        CREATE TABLE ai_tag_applications (tag_id TEXT);
+        CREATE TABLE ai_tag_suggestions (edited_tag_id TEXT);
+        CREATE TABLE tag_cooccurrence_edges (tag_a_id TEXT, tag_b_id TEXT);
+        CREATE TABLE tag_semantic_edges (tag_a_id TEXT, tag_b_id TEXT);
+        CREATE TABLE tag_relation_weight_edges (tag_a_id TEXT, tag_b_id TEXT);
+        CREATE TABLE tag_relation_user_factors (tag_a_id TEXT, tag_b_id TEXT);
+        CREATE TABLE tag_relation_user_archive_feedback (tag_a_id TEXT, tag_b_id TEXT);
+        CREATE TABLE random_recommendation_graph_trials (tag_a_id TEXT, tag_b_id TEXT);
+        CREATE TABLE tag_relation_pair_reservations (tag_a_id TEXT, tag_b_id TEXT);
+        CREATE TABLE canonical_theme_names (theme_tag_id TEXT);
+        CREATE TABLE content_analysis_themes (theme_tag_id TEXT);
+        CREATE TABLE canonical_theme_embeddings (theme_tag_id TEXT);")
+        .execute(pool).await.unwrap();
+    sqlx::raw_sql(include_str!(
+        "../../../migrations/sqlite/0048_personal_archive_states.sql"
+    ))
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn personal_state_version_cleanup_restore_isolated_idempotent_and_conflict_safe() {
+    for mutate_after in [false, true] {
+        let (pool, temp_dir) = setup().await;
+        let (_, source_path) = seed_version_cleanup(&pool, &temp_dir).await;
+        install_personal_state_schema(&pool).await;
+        sqlx::query("UPDATE user_archive_states SET liked = 1, version = 2 WHERE user_id = 'u1' AND archive_id = 'source'").execute(&pool).await.unwrap();
+        sqlx::query(
+            "INSERT INTO user_archive_states (user_id, archive_id, liked) VALUES ('u2','keeper',1)",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        let service = TrashService::new(pool.clone());
+        let entry = move_seeded_member(&service).await;
+        let before_retry: i64 =
+            sqlx::query_scalar("SELECT COUNT(*) FROM preference_learning_events")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(move_seeded_member(&service).await.id, entry.id);
+        assert_eq!(
+            sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM preference_learning_events")
+                .fetch_one(&pool)
+                .await
+                .unwrap(),
+            before_retry
+        );
+        let merged: (i64,i64,i64) = sqlx::query_as("SELECT liked,new_cleared,version FROM user_archive_states WHERE user_id='u1' AND archive_id='keeper'").fetch_one(&pool).await.unwrap();
+        assert_eq!(merged, (1, 1, 2));
+        assert_eq!(sqlx::query_scalar::<_, i64>("SELECT version FROM user_archive_states WHERE user_id='u2' AND archive_id='keeper'").fetch_one(&pool).await.unwrap(), 0);
+        sqlx::query("UPDATE trash_operations SET status='active' WHERE id='operation-1'")
+            .execute(&pool)
+            .await
+            .unwrap();
+        if mutate_after {
+            // Toggle twice back to the same bool: version must still reject stale undo.
+            for liked in [false, true] {
+                crate::services::personal_state::set_liked(
+                    &pool,
+                    "u1",
+                    "keeper",
+                    &crate::services::personal_state::SetLikeRequest {
+                        liked,
+                        expected_version: None,
+                    },
+                )
+                .await
+                .unwrap();
+            }
+            assert!(service
+                .restore_operation("u1", "operation-1")
+                .await
+                .is_err());
+            assert!(!source_path.exists());
+            assert_eq!(sqlx::query_scalar::<_, i64>("SELECT liked FROM user_archive_states WHERE user_id='u1' AND archive_id='keeper'").fetch_one(&pool).await.unwrap(), 1);
+        } else {
+            service
+                .restore_operation("u1", "operation-1")
+                .await
+                .unwrap();
+            assert!(source_path.exists());
+            let restored: (i64,i64,i64) = sqlx::query_as("SELECT liked,new_cleared,version FROM user_archive_states WHERE user_id='u1' AND archive_id='keeper'").fetch_one(&pool).await.unwrap();
+            assert_eq!(restored, (0, 1, 3));
+            assert_eq!(sqlx::query_scalar::<_, i64>("SELECT liked FROM user_archive_states WHERE user_id='u1' AND archive_id='source'").fetch_one(&pool).await.unwrap(),1);
+            let queue_count: i64 =
+                sqlx::query_scalar("SELECT COUNT(*) FROM preference_learning_events")
+                    .fetch_one(&pool)
+                    .await
+                    .unwrap();
+            assert!(service
+                .restore_operation("u1", "operation-1")
+                .await
+                .is_err());
+            assert_eq!(
+                sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM preference_learning_events")
+                    .fetch_one(&pool)
+                    .await
+                    .unwrap(),
+                queue_count
+            );
+            assert_eq!(sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM user_behavior_events WHERE json_extract(metadata_json,'$.source') = 'user'").fetch_one(&pool).await.unwrap(),0);
+        }
+        tokio::fs::remove_dir_all(temp_dir).await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn personal_state_trash_restores_all_users_and_queue_failure_rolls_back() {
+    let (pool, temp_dir) = setup().await;
+    let (_, source_path) = seed_version_cleanup(&pool, &temp_dir).await;
+    install_personal_state_schema(&pool).await;
+    sqlx::query(
+        "UPDATE user_archive_states SET liked=1 WHERE user_id='u1' AND archive_id='source'",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query("INSERT INTO user_archive_states (user_id,archive_id,liked,new_cleared,version) VALUES ('u2','source',1,0,5)").execute(&pool).await.unwrap();
+    let service = TrashService::new(pool.clone());
+    sqlx::raw_sql("CREATE TRIGGER queue_failure BEFORE INSERT ON preference_learning_events BEGIN SELECT RAISE(ABORT,'fixture queue failure'); END;").execute(&pool).await.unwrap();
+    assert!(service
+        .move_archive_to_trash("u1", "source", Some("sample"), "test")
+        .await
+        .is_err());
+    assert!(source_path.exists());
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>(
+            "SELECT COUNT(*) FROM user_archive_states WHERE archive_id='source'"
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap(),
+        2
+    );
+    sqlx::query("DROP TRIGGER queue_failure")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let entry = service
+        .move_archive_to_trash("u1", "source", Some("sample"), "test")
+        .await
+        .unwrap();
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>(
+            "SELECT COUNT(*) FROM user_archive_states WHERE archive_id='source'"
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap(),
+        0
+    );
+    service.restore_entry("u1", &entry.id).await.unwrap();
+    let states: Vec<(String,i64,i64,i64)>=sqlx::query_as("SELECT user_id,liked,new_cleared,version FROM user_archive_states WHERE archive_id='source' ORDER BY user_id").fetch_all(&pool).await.unwrap();
+    assert_eq!(states, vec![("u1".into(), 1, 1, 1), ("u2".into(), 1, 0, 5)]);
+    let queue_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM preference_learning_events")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(queue_count, 4);
+    assert!(service.restore_entry("u1", &entry.id).await.is_err());
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM preference_learning_events")
+            .fetch_one(&pool)
+            .await
+            .unwrap(),
+        queue_count
+    );
+    tokio::fs::remove_dir_all(temp_dir).await.unwrap();
+}
+
+#[tokio::test]
+async fn personal_state_restores_legacy_new_snapshot_from_progress_and_preserves_custom_tags() {
+    let (pool, temp_dir) = setup().await;
+    let (_, source_path) = seed_version_cleanup(&pool, &temp_dir).await;
+    sqlx::raw_sql("INSERT INTO tags (id,name,namespace) VALUES ('legacy-new','new','system'),('custom-note','sample','personal'); INSERT INTO archive_tags VALUES ('source','legacy-new'),('source','custom-note');").execute(&pool).await.unwrap();
+    let service = TrashService::new(pool.clone());
+    let entry = service
+        .move_archive_to_trash("u1", "source", Some("sample"), "test")
+        .await
+        .unwrap();
+    install_personal_state_schema(&pool).await;
+    service.restore_entry("u1", &entry.id).await.unwrap();
+    assert!(source_path.exists());
+    assert_eq!(sqlx::query_scalar::<_,i64>("SELECT new_cleared FROM user_archive_states WHERE user_id='u1' AND archive_id='source'").fetch_one(&pool).await.unwrap(),1);
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>(
+            "SELECT COUNT(*) FROM tags WHERE namespace='system' AND name='new'"
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap(),
+        0
+    );
+    assert_eq!(
+        sqlx::query_scalar::<_, String>("SELECT namespace FROM tags WHERE id='custom-note'")
+            .fetch_one(&pool)
+            .await
+            .unwrap(),
+        "legacy-personal"
+    );
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>(
+            "SELECT COUNT(*) FROM archive_tags WHERE archive_id='source' AND tag_id='custom-note'"
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap(),
+        1
+    );
+    tokio::fs::remove_dir_all(temp_dir).await.unwrap();
+}
+
 async fn setup() -> (Pool<Sqlite>, std::path::PathBuf) {
     let pool = SqlitePoolOptions::new()
         .max_connections(1)

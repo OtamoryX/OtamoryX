@@ -125,6 +125,7 @@
             />
           </div>
           <p v-else class="text-[var(--text-tertiary)] text-sm">暂无标签</p>
+          <p v-if="tagRemovalError" role="alert" class="text-sm text-[var(--error-ink)]">{{ tagRemovalError }}</p>
         </div>
       </section>
 
@@ -362,6 +363,7 @@ interface Props {
   nhentaiCandidates: NhentaiCandidate[];
   nhentaiSearching: boolean;
   nhentaiSearchError: string | null;
+  tagRemovalError?: string | null;
 }
 
 const props = defineProps<Props>();

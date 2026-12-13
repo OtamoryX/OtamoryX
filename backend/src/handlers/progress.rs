@@ -199,10 +199,7 @@ pub async fn update_progress(
 
     let progress = progress.ok_or(StatusCode::CONFLICT)?;
 
-    // 如果阅读超过第1页，自动移除"new"标签
-    if request.current_page > 1 {
-        let _ = remove_new_tag(&pool, &archive_id).await;
-    }
+    // Personal new is cleared atomically by the reading_progress database trigger.
 
     // Reading progress is the authoritative page-turn signal for Phase 8.
     // Feedback persistence must not make an otherwise successful progress update fail.
@@ -305,25 +302,6 @@ pub async fn list_progress(
         .collect();
 
     Ok(Json(items))
-}
-
-async fn remove_new_tag(pool: &Pool<Sqlite>, archive_id: &str) -> Result<(), sqlx::Error> {
-    let new_tag_id =
-        sqlx::query!("SELECT id FROM tags WHERE name = 'new' AND namespace = 'system'")
-            .fetch_optional(pool)
-            .await?;
-
-    if let Some(tag) = new_tag_id {
-        sqlx::query!(
-            "DELETE FROM archive_tags WHERE archive_id = ? AND tag_id = ?",
-            archive_id,
-            tag.id
-        )
-        .execute(pool)
-        .await?;
-    }
-
-    Ok(())
 }
 
 pub async fn get_batch_progress(

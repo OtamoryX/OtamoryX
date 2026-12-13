@@ -48,7 +48,7 @@
                 :key="tag"
                 class="inline-flex items-center px-2 py-0.5 rounded text-xs bg-[var(--accent)]/20 text-[var(--accent-ink)] border border-[var(--accent)]/30"
               >
-                {{ tag }}
+                {{ tagFilterDisplayText(tag) }}
                 <button type="button" :aria-label="`移除标签 ${tag}`" class="ml-1 hover:text-[var(--text-primary)]" @click="removeTag(tag)">×</button>
               </span>
             </div>
@@ -178,7 +178,7 @@ import { ref, computed, watch, onBeforeUnmount } from 'vue'
 import { useQuery } from '@tanstack/vue-query'
 import { getTags } from '@/utils/api'
 import type { SearchParams, Tag } from '@/types/api'
-import { tagDisplayName, tagNamespaceLabel, tagSearchText } from '@/utils/tagDisplay'
+import { tagDisplayName, tagFilterDisplayText, tagNamespaceLabel, tagSearchText } from '@/utils/tagDisplay'
 
 interface Props {
   show: boolean

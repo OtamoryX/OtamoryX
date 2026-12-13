@@ -27,6 +27,7 @@ const RULE_SELECT_SQL: &str = "
            r.action,r.confidence_threshold,r.enabled,r.owner_role,r.false_positive_count,
            r.auto_paused,r.source,
            c.status AS candidate_status,c.evidence_state AS candidate_evidence_state,
+           c.evidence_json AS candidate_evidence_json,
            (COALESCE(c.feature_kind, '') = 'canonical_theme_observing'
             OR c.condition_key LIKE 'profile:%:theme:%') AS candidate_is_canonical_theme
     FROM preference_rules r
@@ -142,19 +143,27 @@ impl PreferenceDecisionService {
     pub async fn list_rules(&self, user_id: &str) -> Result<Vec<PreferenceRule>> {
         let rows = sqlx::query(&format!("{RULE_SELECT_SQL} WHERE r.user_id=? OR r.owner_role='system' ORDER BY r.created_at DESC"))
             .bind(user_id).fetch_all(&self.pool).await?;
-        rows.into_iter().map(rule_from_row).collect()
+        let snapshot =
+            crate::services::recommendations::tag_seeds::current_like_snapshot(&self.pool, user_id)
+                .await?;
+        rows.into_iter()
+            .map(|row| rule_from_row_with_snapshot(row, Some(&snapshot)))
+            .collect()
     }
 
     pub async fn get_rule(&self, user_id: &str, id: &str) -> Result<Option<PreferenceRule>> {
-        sqlx::query(&format!(
+        let row = sqlx::query(&format!(
             "{RULE_SELECT_SQL} WHERE r.id=? AND (r.user_id=? OR r.owner_role='system')"
         ))
         .bind(id)
         .bind(user_id)
         .fetch_optional(&self.pool)
-        .await?
-        .map(rule_from_row)
-        .transpose()
+        .await?;
+        let Some(row) = row else { return Ok(None) };
+        let snapshot =
+            crate::services::recommendations::tag_seeds::current_like_snapshot(&self.pool, user_id)
+                .await?;
+        rule_from_row_with_snapshot(row, Some(&snapshot)).map(Some)
     }
 
     pub async fn evaluate_archive(
@@ -418,14 +427,28 @@ pub fn spawn_preference_decision_worker(pool: Pool<Sqlite>) {
     });
 }
 
-fn rule_from_row(r: sqlx::sqlite::SqliteRow) -> Result<PreferenceRule> {
+fn rule_from_row_with_snapshot(
+    r: sqlx::sqlite::SqliteRow,
+    snapshot: Option<&Value>,
+) -> Result<PreferenceRule> {
     let enabled = r.get::<i64, _>("enabled") != 0;
     let auto_paused = r.get::<i64, _>("auto_paused") != 0;
     let source: String = r.get("source");
     let candidate_status: Option<String> = r.get("candidate_status");
     let evidence_state: Option<String> = r.get("candidate_evidence_state");
     let canonical_theme = r.get::<Option<i64>, _>("candidate_is_canonical_theme") == Some(1);
-    let status = if auto_paused || (r.get::<String, _>("owner_role") == "system" && !enabled) {
+    let stale_explicit_evidence = source == "learned_cold_start"
+        && snapshot.is_some_and(|snapshot| {
+            !crate::services::recommendations::tag_seeds::evidence_is_current(
+                r.get::<Option<String>, _>("candidate_evidence_json")
+                    .as_deref(),
+                snapshot,
+            )
+        });
+    let status = if stale_explicit_evidence
+        || auto_paused
+        || (r.get::<String, _>("owner_role") == "system" && !enabled)
+    {
         PreferenceRuleStatus::Inactive
     } else if source != "learned_cold_start" {
         if enabled {
@@ -729,6 +752,154 @@ mod tests {
         sqlx::query("INSERT INTO preference_rule_candidates (id,user_id,condition_key,conditions_json,status,evidence_state,source) VALUES (?,?,?,?,?,?,?)")
             .bind(id).bind(user_id).bind(format!("profile:v1:tag:general:{id}:eq:1")).bind(conditions)
             .bind(status).bind(evidence_state).bind(source).execute(pool).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn explicit_like_rule_display_rejects_unlike_and_retag_before_rebuild() {
+        use PreferenceRuleStatus::*;
+        let pool = rule_status_test_pool().await;
+        sqlx::raw_sql("INSERT INTO users(id,username,password_hash,api_key) VALUES ('reader-a','reader-a','fixture','key-a'),('reader-b','reader-b','fixture','key-b');
+            INSERT INTO archives(id,title,path,file_hash,file_size,page_count) VALUES ('book','Safe travel sample','/sample/book.cbz','hash',1,24);
+            INSERT INTO tags(id,name,namespace) VALUES ('travel','travel','genre'),('forest','forest','genre');
+            INSERT INTO archive_tags(archive_id,tag_id) VALUES ('book','travel');
+            INSERT INTO user_archive_states(user_id,archive_id,liked) VALUES ('reader-a','book',1),('reader-b','book',1);")
+            .execute(&pool).await.unwrap();
+        for user in ["reader-a", "reader-b"] {
+            let conditions =
+                insert_status_rule(&pool, user, user, "learned_cold_start", true, false).await;
+            insert_status_candidate(
+                &pool,
+                &format!("candidate-{user}"),
+                user,
+                &conditions,
+                "promoted",
+                "eligible",
+                "cold_start_v1",
+            )
+            .await;
+            let snapshot =
+                crate::services::recommendations::tag_seeds::current_like_snapshot(&pool, user)
+                    .await
+                    .unwrap();
+            sqlx::query("UPDATE preference_rule_candidates SET evidence_json=? WHERE user_id=?")
+                .bind(json!({"explicitLikeSnapshot":snapshot}).to_string())
+                .bind(user)
+                .execute(&pool)
+                .await
+                .unwrap();
+        }
+        let implicit_conditions = insert_status_rule(
+            &pool,
+            "implicit",
+            "reader-a",
+            "learned_cold_start",
+            true,
+            false,
+        )
+        .await;
+        insert_status_candidate(
+            &pool,
+            "candidate-implicit",
+            "reader-a",
+            &implicit_conditions,
+            "promoted",
+            "eligible",
+            "cold_start_v1",
+        )
+        .await;
+        let service = PreferenceDecisionService::new(pool.clone());
+        assert_eq!(
+            service
+                .get_rule("reader-a", "reader-a")
+                .await
+                .unwrap()
+                .unwrap()
+                .status,
+            Active
+        );
+        sqlx::query("UPDATE user_archive_states SET liked=0 WHERE user_id='reader-a'")
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert_eq!(
+            service
+                .get_rule("reader-a", "reader-a")
+                .await
+                .unwrap()
+                .unwrap()
+                .status,
+            Inactive
+        );
+        assert_eq!(
+            service
+                .get_rule("reader-b", "reader-b")
+                .await
+                .unwrap()
+                .unwrap()
+                .status,
+            Active
+        );
+        let listed = service.list_rules("reader-a").await.unwrap();
+        assert_eq!(
+            listed
+                .iter()
+                .find(|rule| rule.id == "reader-a")
+                .unwrap()
+                .status,
+            Inactive
+        );
+        assert_eq!(
+            listed
+                .iter()
+                .find(|rule| rule.id == "implicit")
+                .unwrap()
+                .status,
+            Active
+        );
+        sqlx::query("UPDATE user_archive_states SET liked=1 WHERE user_id='reader-a'")
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert_eq!(
+            service
+                .get_rule("reader-a", "reader-a")
+                .await
+                .unwrap()
+                .unwrap()
+                .status,
+            Active
+        );
+        sqlx::query("UPDATE archive_tags SET tag_id='forest' WHERE archive_id='book'")
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert_eq!(
+            service
+                .get_rule("reader-a", "reader-a")
+                .await
+                .unwrap()
+                .unwrap()
+                .status,
+            Inactive
+        );
+        assert_eq!(
+            service
+                .get_rule("reader-a", "implicit")
+                .await
+                .unwrap()
+                .unwrap()
+                .status,
+            Active
+        );
+        let enabled: i64 =
+            sqlx::query_scalar("SELECT enabled FROM preference_rules WHERE id='reader-a'")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(
+            enabled, 1,
+            "read-side status must not mutate persisted controls"
+        );
     }
 
     #[tokio::test]

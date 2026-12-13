@@ -1,4 +1,5 @@
 use super::quote_identifier;
+use super::types::{PersonalStateSnapshot, VersionPersonalStateMigration};
 use super::{ReadingProgressSnapshot, VersionProgressMigration, VersionRelationMigration};
 use anyhow::{anyhow, Result};
 use sqlx::{Sqlite, Transaction};
@@ -61,6 +62,59 @@ pub(super) async fn migrate_version_relations(
         keep_archive_id,
     )
     .await?;
+
+    let mut personal_states = Vec::new();
+    let has_states: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'user_archive_states'",
+    )
+    .fetch_one(&mut **tx)
+    .await?;
+    if has_states != 0 {
+        let source = sqlx::query_as::<_, PersonalStateSnapshot>(
+            "SELECT * FROM user_archive_states WHERE archive_id = ? ORDER BY user_id",
+        )
+        .bind(archive_id)
+        .fetch_all(&mut **tx)
+        .await?;
+        for state in source {
+            let before = sqlx::query_as::<_, PersonalStateSnapshot>(
+                "SELECT * FROM user_archive_states WHERE user_id = ? AND archive_id = ?",
+            )
+            .bind(&state.user_id)
+            .bind(keep_archive_id)
+            .fetch_optional(&mut **tx)
+            .await?;
+            let old_liked = before.as_ref().is_some_and(|state| state.liked != 0);
+            let old_cleared = before.as_ref().is_some_and(|state| state.new_cleared != 0);
+            if (!old_liked && state.liked != 0) || (!old_cleared && state.new_cleared != 0) {
+                sqlx::query("INSERT INTO user_archive_states (user_id, archive_id, liked, new_cleared, version) VALUES (?, ?, ?, ?, 1) ON CONFLICT(user_id, archive_id) DO UPDATE SET liked = MAX(user_archive_states.liked, excluded.liked), new_cleared = MAX(user_archive_states.new_cleared, excluded.new_cleared), version = user_archive_states.version + 1, updated_at = CURRENT_TIMESTAMP")
+                    .bind(&state.user_id).bind(keep_archive_id).bind(state.liked).bind(state.new_cleared).execute(&mut **tx).await?;
+                let after = sqlx::query_as::<_, PersonalStateSnapshot>(
+                    "SELECT * FROM user_archive_states WHERE user_id = ? AND archive_id = ?",
+                )
+                .bind(&state.user_id)
+                .bind(keep_archive_id)
+                .fetch_one(&mut **tx)
+                .await?;
+                if old_liked != (after.liked != 0) {
+                    crate::services::personal_state::enqueue_like_change(
+                        tx,
+                        &state.user_id,
+                        keep_archive_id,
+                        after.liked != 0,
+                        after.version,
+                        "version_cleanup",
+                    )
+                    .await?;
+                }
+                personal_states.push(VersionPersonalStateMigration {
+                    user_id: state.user_id.clone(),
+                    before,
+                    after,
+                });
+            }
+        }
+    }
 
     let progress_rows = sqlx::query_as::<_, ReadingProgressSnapshot>(
         "SELECT id, user_id, archive_id, current_page, total_pages, progress_percentage,
@@ -126,6 +180,7 @@ pub(super) async fn migrate_version_relations(
         before_category_ids,
         after_category_ids,
         progress,
+        personal_states,
     })
 }
 
@@ -152,7 +207,30 @@ async fn keeper_relation_ids(
 pub(super) async fn revert_version_relations(
     tx: &mut Transaction<'_, Sqlite>,
     migration: &VersionRelationMigration,
+    reverted_states: &mut std::collections::HashMap<(String, String), PersonalStateSnapshot>,
 ) -> Result<()> {
+    for state in &migration.personal_states {
+        let current = sqlx::query_as::<_, PersonalStateSnapshot>(
+            "SELECT * FROM user_archive_states WHERE user_id = ? AND archive_id = ?",
+        )
+        .bind(&state.user_id)
+        .bind(&migration.keeper_archive_id)
+        .fetch_optional(&mut **tx)
+        .await?;
+        let internally_reverted =
+            reverted_states.get(&(state.user_id.clone(), migration.keeper_archive_id.clone()));
+        let valid = current.as_ref() == Some(&state.after)
+            || (current.as_ref() == internally_reverted
+                && current.as_ref().is_some_and(|current| {
+                    current.liked == state.after.liked
+                        && current.new_cleared == state.after.new_cleared
+                }));
+        if !valid {
+            return Err(anyhow!(
+                "version cleanup relation state changed since cleanup (personal state)"
+            ));
+        }
+    }
     let current_tag_ids = keeper_relation_ids(
         tx,
         "archive_tags",
@@ -244,5 +322,33 @@ pub(super) async fn revert_version_relations(
         }
     }
 
+    for state in &migration.personal_states {
+        let liked = state.before.as_ref().map_or(0, |state| state.liked);
+        let cleared = state.before.as_ref().map_or(0, |state| state.new_cleared);
+        sqlx::query("UPDATE user_archive_states SET liked = ?, new_cleared = ?, version = version + 1, updated_at = CURRENT_TIMESTAMP WHERE user_id = ? AND archive_id = ? AND (liked != ? OR new_cleared != ?)")
+            .bind(liked).bind(cleared).bind(&state.user_id).bind(&migration.keeper_archive_id).bind(liked).bind(cleared).execute(&mut **tx).await?;
+        let current = sqlx::query_as::<_, PersonalStateSnapshot>(
+            "SELECT * FROM user_archive_states WHERE user_id = ? AND archive_id = ?",
+        )
+        .bind(&state.user_id)
+        .bind(&migration.keeper_archive_id)
+        .fetch_one(&mut **tx)
+        .await?;
+        if state.after.liked != liked {
+            crate::services::personal_state::enqueue_like_change(
+                tx,
+                &state.user_id,
+                &migration.keeper_archive_id,
+                liked != 0,
+                current.version,
+                "version_restore",
+            )
+            .await?;
+        }
+        reverted_states.insert(
+            (state.user_id.clone(), migration.keeper_archive_id.clone()),
+            current,
+        );
+    }
     Ok(())
 }

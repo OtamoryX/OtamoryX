@@ -66,6 +66,9 @@
               >
                 无封面
               </div>
+              <div class="absolute right-1 top-1 z-10">
+                <ArchiveLikeButton :archive="member.archive" />
+              </div>
               <div
                 v-if="compareIds.includes(member.archive.id)"
                 class="absolute inset-x-0 bottom-0 bg-[var(--accent)] px-1.5 py-1 text-center text-[10px] font-medium text-white"
@@ -141,6 +144,7 @@
 <script setup lang="ts">
 import { onBeforeUnmount, ref, watch } from "vue";
 import { BookOpenIcon } from "@heroicons/vue/24/outline";
+import ArchiveLikeButton from '@/components/ArchiveLikeButton.vue';
 import BaseSidePanel from "@/components/base/BaseSidePanel.vue";
 import type { VersionGroup } from "@/types/api";
 import { getArchiveThumbnail } from "@/utils/api";

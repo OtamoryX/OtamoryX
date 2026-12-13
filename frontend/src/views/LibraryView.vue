@@ -93,7 +93,7 @@
             :key="tag"
             class="inline-flex items-center gap-1 flex-shrink-0 pl-2.5 pr-1 py-0.5 rounded-full text-xs bg-[var(--bg-tertiary)] text-[var(--text-secondary)] border border-[var(--border)]"
           >
-            <span>{{ tag }}</span>
+            <span>{{ tagFilterDisplayText(tag) }}</span>
             <button
               type="button"
               class="inline-flex h-5 w-5 items-center justify-center rounded-full hover:bg-[var(--bg-card)] hover:text-[var(--text-primary)] transition-colors"
@@ -851,6 +851,7 @@ import CategoryBottomBar from "@/components/library/CategoryBottomBar.vue";
 import RandomCarousel from "@/components/library/RandomCarousel.vue";
 import MobileSearchModal from "@/components/library/MobileSearchModal.vue";
 import AdvancedSearchPanel from "@/components/library/AdvancedSearchPanel.vue";
+import { tagFilterDisplayText } from '@/utils/tagDisplay';
 import ArchiveThumbnailCard from "@/components/ArchiveThumbnailCard.vue";
 import CollectionCard from "@/components/CollectionCard.vue";
 import CollectionDetailPanel from "@/components/CollectionDetailPanel.vue";
@@ -916,6 +917,7 @@ const LIBRARY_VIEW_SNAPSHOT_KEY = "library-view-snapshot-v1";
 const LIBRARY_RETURN_ARCHIVE_KEY = "library-return-archive-id";
 
 interface LibraryViewSnapshot {
+  userId?: string;
   searchQuery: string;
   currentPage: number;
   advancedFilters: Partial<SearchParams>;
@@ -930,8 +932,11 @@ const loadLibraryViewSnapshot = (): LibraryViewSnapshot | null => {
     if (!raw) return null;
     const parsed = JSON.parse(raw);
     if (!parsed || typeof parsed !== "object") return null;
+    // A tab may now be signed in as another account; keep the old snapshot but don't restore it.
+    if (typeof parsed.userId === "string" && parsed.userId !== authStore.user?.id) return null;
 
     return {
+      userId: typeof parsed.userId === "string" ? parsed.userId : undefined,
       searchQuery:
         typeof parsed.searchQuery === "string" ? parsed.searchQuery : "",
       currentPage:
@@ -1115,6 +1120,7 @@ const saveViewSnapshot = (scrollTop = window.scrollY) => {
   try {
     restoredScrollTop.value = scrollTop;
     const snapshot: LibraryViewSnapshot = {
+      userId: authStore.user?.id,
       searchQuery: searchQuery.value,
       currentPage: currentPage.value,
       advancedFilters: advancedFilters.value,

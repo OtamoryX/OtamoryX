@@ -1701,7 +1701,9 @@ async fn persist_builtin_output(
                 .push("跳过空 namespace/value 的标签提案".to_string());
             continue;
         }
-        if is_system_managed_theme_namespace(namespace) {
+        if is_system_managed_theme_namespace(namespace)
+            || crate::services::personal_state::is_personal_content_tag(namespace, value)
+        {
             stats.tags_skipped += 1;
             stats
                 .notes
@@ -1918,8 +1920,10 @@ async fn ensure_tag_id(
     namespace: &str,
     value: &str,
 ) -> Result<String, String> {
-    if is_system_managed_theme_namespace(namespace) {
-        return Err("theme namespace is system-managed".to_string());
+    if is_system_managed_theme_namespace(namespace)
+        || crate::services::personal_state::is_personal_content_tag(namespace, value)
+    {
+        return Err("namespace is system-managed or personal".to_string());
     }
     let candidate_id = Uuid::new_v4().to_string();
     sqlx::query("INSERT OR IGNORE INTO tags (id, name, namespace) VALUES (?, ?, ?)")
@@ -2497,7 +2501,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn plugin_persistence_skips_system_managed_theme_tags() {
+    async fn plugin_persistence_skips_system_managed_and_personal_tags() {
         let pool = SqlitePoolOptions::new()
             .max_connections(1)
             .connect("sqlite::memory:")
@@ -2522,11 +2526,11 @@ mod tests {
                 created_at: Utc::now(),
             },
             PluginOutput {
-                tags: vec![TagProposal::deterministic(
-                    "THEME",
-                    "Space Opera",
-                    BUILTIN_FILENAME_PARSER_ID,
-                )],
+                tags: vec![
+                    TagProposal::deterministic("THEME", "Space Opera", BUILTIN_FILENAME_PARSER_ID),
+                    TagProposal::deterministic("personal", "liked", BUILTIN_FILENAME_PARSER_ID),
+                    TagProposal::deterministic("system", "new", BUILTIN_FILENAME_PARSER_ID),
+                ],
                 ..Default::default()
             },
         )
@@ -2534,7 +2538,7 @@ mod tests {
         .expect("theme tag proposal should be skipped");
 
         assert_eq!(stats.tags_applied, 0);
-        assert_eq!(stats.tags_skipped, 1);
+        assert_eq!(stats.tags_skipped, 3);
         assert!(stats.notes.iter().any(|note| note.contains("theme")));
         let tag_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM tags")
             .fetch_one(&pool)

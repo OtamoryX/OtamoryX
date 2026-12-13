@@ -74,6 +74,7 @@
             <h2 class="truncate text-xs font-medium" :title="archive.title">
               {{ archive.title }}
             </h2>
+            <ArchiveLikeButton :archive="archive" />
             <span
               v-if="canManageVersions"
               class="shrink-0 border px-1.5 py-0.5 text-[10px] font-medium"
@@ -213,6 +214,8 @@
 </template>
 
 <script setup lang="ts">
+import ArchiveLikeButton from '@/components/ArchiveLikeButton.vue';
+import { PERSONAL_STATE_STORAGE_KEY } from '@/composables/useArchiveLike';
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import {
@@ -454,7 +457,26 @@ watch(
   },
   { immediate: true },
 );
-onMounted(() => document.addEventListener("keydown", handleKeydown));
-onBeforeUnmount(() => document.removeEventListener("keydown", handleKeydown));
+// This view keeps a local archive snapshot, so another tab's personal-state change
+// must refresh the snapshot instead of leaving the heart buttons stale.
+let personalStateRequestId = 0;
+const refreshArchivesForPersonalState = async (event: StorageEvent) => {
+  if (event.key !== PERSONAL_STATE_STORAGE_KEY || !event.newValue) return;
+  let userId: unknown;
+  try { userId = JSON.parse(event.newValue).userId; } catch { return; }
+  if (userId !== authStore.user?.id) return;
+  const requestId = ++personalStateRequestId;
+  const entries = await Promise.all(archives.value.map((archive) => getArchive(archive.id).catch(() => null)));
+  if (requestId !== personalStateRequestId || userId !== authStore.user?.id) return;
+  archives.value = entries.filter((archive): archive is Archive => archive !== null);
+};
+onMounted(() => {
+  document.addEventListener("keydown", handleKeydown);
+  window.addEventListener("storage", refreshArchivesForPersonalState);
+});
+onBeforeUnmount(() => {
+  document.removeEventListener("keydown", handleKeydown);
+  window.removeEventListener("storage", refreshArchivesForPersonalState);
+});
 onBeforeUnmount(clearPageUrls);
 </script>

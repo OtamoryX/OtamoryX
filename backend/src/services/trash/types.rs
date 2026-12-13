@@ -48,6 +48,25 @@ pub(crate) struct VersionRelationMigration {
     pub(crate) after_category_ids: Vec<String>,
     #[serde(default)]
     pub(crate) progress: Vec<VersionProgressMigration>,
+    #[serde(default)]
+    pub(crate) personal_states: Vec<VersionPersonalStateMigration>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(crate) struct VersionPersonalStateMigration {
+    pub(crate) user_id: String,
+    pub(crate) before: Option<PersonalStateSnapshot>,
+    pub(crate) after: PersonalStateSnapshot,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, sqlx::FromRow)]
+pub(crate) struct PersonalStateSnapshot {
+    pub(crate) user_id: String,
+    pub(crate) archive_id: String,
+    pub(crate) liked: i64,
+    pub(crate) new_cleared: i64,
+    pub(crate) version: i64,
+    pub(crate) updated_at: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

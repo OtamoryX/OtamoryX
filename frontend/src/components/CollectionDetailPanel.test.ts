@@ -79,10 +79,13 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
-const mountPanel = async (progress?: ReadingProgress) => {
+const mountPanel = async (
+  progress?: ReadingProgress,
+  props: { detail?: CollectionDetail; hasMemberFilter?: boolean } = {},
+) => {
   mocks.getBatchProgress.mockResolvedValue(progress ? [progress] : []);
   const wrapper = mount(CollectionDetailPanel, {
-    props: { show: true, detail },
+    props: { show: true, detail: props.detail ?? detail, hasMemberFilter: props.hasMemberFilter },
     global: {
       stubs: {
         BaseSidePanel: BaseSidePanelStub,
@@ -155,5 +158,32 @@ describe("CollectionDetailPanel reading progress", () => {
       progressPercentage: ratio as number,
     });
     expectProgress(wrapper, label, label);
+  });
+
+  it("keeps member filter and loaded covers across a personal tag patch", async () => {
+    const matchedDetail: CollectionDetail = {
+      ...detail,
+      members: detail.members.map((member) => ({ ...member, matchesFilter: true })),
+    };
+    const wrapper = await mountPanel(undefined, { detail: matchedDetail, hasMemberFilter: true });
+    const toggle = wrapper.get('input[type="checkbox"]');
+    await toggle.setValue(true);
+    expect((toggle.element as HTMLInputElement).checked).toBe(true);
+    vi.clearAllMocks();
+    const patched: CollectionDetail = {
+      ...matchedDetail,
+      members: matchedDetail.members.map((member) => ({
+        ...member,
+        archive: { ...member.archive, tags: [{ id: "personal-liked", namespace: "personal", name: "liked" }] },
+      })),
+    };
+    await wrapper.setProps({ detail: patched });
+    await flushPromises();
+    expect((wrapper.get('input[type="checkbox"]').element as HTMLInputElement).checked).toBe(true);
+    expect(mocks.getArchiveThumbnail).not.toHaveBeenCalled();
+    expect(mocks.getBatchProgress).not.toHaveBeenCalled();
+    // The open/read target is its own button; actions are no longer nested inside it.
+    expect(wrapper.get('[role="button"]').find("button").exists()).toBe(false);
+    expect(wrapper.get('[role="button"]').attributes("aria-label")).toBe("阅读 山间手记 第一卷");
   });
 });

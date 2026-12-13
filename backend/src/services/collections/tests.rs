@@ -321,7 +321,14 @@ async fn collection_reads_preserve_visibility_review_order_localization_and_vari
             .iter()
             .map(|tag| (tag.id.as_str(), tag.localized_name.as_deref()))
             .collect::<Vec<_>>();
-        assert_eq!(tags, [("tag-format", None), ("tag-genre", Some("图书馆"))]);
+        assert_eq!(
+            tags,
+            [
+                ("tag-format", None),
+                ("tag-genre", Some("图书馆")),
+                ("personal-new", Some("新入库"))
+            ]
+        );
     }
 }
 

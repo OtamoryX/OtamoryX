@@ -207,6 +207,32 @@ impl TrashService {
     }
 }
 
+pub(super) async fn refresh_personal_state_snapshot(
+    tx: &mut Transaction<'_, Sqlite>,
+    snapshot: &mut ArchiveSnapshot,
+) -> Result<()> {
+    // Call only after the archive write lock: a concurrent like must be either captured or
+    // rejected by its FK after deletion, never acknowledged then silently lost from trash.
+    let exists: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'user_archive_states'",
+    )
+    .fetch_one(&mut **tx)
+    .await?;
+    if exists == 0 {
+        return Ok(());
+    }
+    snapshot
+        .related_inserts
+        .retain(|statement| !statement.starts_with("INSERT INTO \"user_archive_states\""));
+    let rows = sqlx::query("SELECT quote(user_id) AS user_id, quote(archive_id) AS archive_id, liked, new_cleared, version, quote(updated_at) AS updated_at FROM user_archive_states WHERE archive_id = ?")
+        .bind(&snapshot.id).fetch_all(&mut **tx).await?;
+    for row in rows {
+        snapshot.related_inserts.push(format!("INSERT INTO \"user_archive_states\" (user_id, archive_id, liked, new_cleared, version, updated_at) VALUES ({}, {}, {}, {}, {}, {})",
+            row.get::<String,_>("user_id"), row.get::<String,_>("archive_id"), row.get::<i64,_>("liked"), row.get::<i64,_>("new_cleared"), row.get::<i64,_>("version"), row.get::<String,_>("updated_at")));
+    }
+    Ok(())
+}
+
 pub(super) async fn restore_archive_snapshot(
     tx: &mut Transaction<'_, Sqlite>,
     snapshot: &ArchiveSnapshot,
@@ -240,10 +266,30 @@ pub(super) async fn restore_archive_snapshot(
         false
     };
     for tag in &snapshot.tags {
+        let namespace = if tag.namespace.trim().eq_ignore_ascii_case("personal") {
+            if matches!(
+                tag.name.trim().to_ascii_lowercase().as_str(),
+                "new" | "liked"
+            ) {
+                continue;
+            }
+            sqlx::query_scalar::<_, String>("SELECT namespace FROM tags WHERE id = ?")
+                .bind(&tag.id)
+                .fetch_optional(&mut **tx)
+                .await?
+                .unwrap_or_else(|| format!("legacy-personal:{}", tag.id))
+        } else if crate::services::personal_state::is_personal_content_tag(
+            &tag.namespace,
+            &tag.name,
+        ) {
+            continue;
+        } else {
+            tag.namespace.clone()
+        };
         sqlx::query("INSERT OR IGNORE INTO tags (id, name, namespace) VALUES (?, ?, ?)")
             .bind(&tag.id)
             .bind(&tag.name)
-            .bind(&tag.namespace)
+            .bind(&namespace)
             .execute(&mut **tx)
             .await
             .context("failed to restore archive tag")?;
@@ -259,7 +305,10 @@ pub(super) async fn restore_archive_snapshot(
     // Archive deletion cascades through several optional feature tables
     // (reading progress, categories, collections, AI data, ...). These
     // statements restore the rows and references captured before deletion.
-    for statement in &snapshot.related_inserts {
+    // Restore state before progress: progress triggers must not create a duplicate snapshot row.
+    let mut inserts = snapshot.related_inserts.iter().collect::<Vec<_>>();
+    inserts.sort_by_key(|statement| !statement.starts_with("INSERT INTO \"user_archive_states\""));
+    for statement in inserts {
         sqlx::query(statement)
             .execute(&mut **tx)
             .await
@@ -272,6 +321,7 @@ pub(super) async fn restore_archive_snapshot(
             .context("failed to restore archive references")?;
     }
 
+    crate::services::personal_state::enqueue_archive_state_refresh(tx, &snapshot.id, true).await?;
     Ok(())
 }
 

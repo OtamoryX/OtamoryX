@@ -955,6 +955,8 @@ pub async fn load_active_weighted_neighbors(
         let namespace_a = normalize_namespace(&namespace_a);
         let namespace_b = normalize_namespace(&namespace_b);
         if namespace_a == "theme"
+            || namespace_a == "personal"
+            || namespace_b == "personal"
             || namespace_b == "theme"
             || metadata_namespaces.contains(&namespace_a)
             || metadata_namespaces.contains(&namespace_b)
@@ -991,8 +993,8 @@ pub async fn load_active_weighted_neighbors(
     Ok((policy, edges))
 }
 
-/// Uses only archives with positive direct reading evidence and no recorded deletion. The
-/// evidence list is read on demand from existing feedback; it does not write learner state.
+/// Uses positive reading evidence or current private likes, with deletion taking precedence.
+/// Read on demand only; like/unlike never writes graph factors or the global semantic graph.
 pub async fn load_positive_source_archive_evidence(
     pool: &Pool<Sqlite>,
     user_id: &str,
@@ -1018,27 +1020,34 @@ pub async fn load_positive_source_archive_evidence(
         .collect::<Vec<_>>()
         .join(",");
     let query = format!(
-        "SELECT evidence.tag_id, evidence.archive_id, evidence.evidence_count
+        "WITH actor(user_id) AS (VALUES (?))
+         SELECT evidence.tag_id, evidence.archive_id, evidence.evidence_count
          FROM (
              SELECT association.tag_id, association.archive_id,
-                    feedback.last_event_at,
+                    COALESCE(feedback.last_event_at, archive.created_at) AS last_event_at,
                     COUNT(*) OVER (PARTITION BY association.tag_id) AS evidence_count,
                     ROW_NUMBER() OVER (
                         PARTITION BY association.tag_id
-                        ORDER BY feedback.last_event_at DESC, association.archive_id
+                        ORDER BY COALESCE(feedback.last_event_at, archive.created_at) DESC, association.archive_id
                     ) AS evidence_rank
              FROM archive_tags association
-             JOIN preference_feedback_aggregates feedback
-               ON feedback.archive_id = association.archive_id
+             JOIN archives archive ON archive.id = association.archive_id
+             LEFT JOIN preference_feedback_aggregates feedback
+               ON feedback.archive_id = association.archive_id AND feedback.user_id = (SELECT user_id FROM actor)
+             LEFT JOIN user_archive_states personal
+               ON personal.archive_id = association.archive_id AND personal.user_id = (SELECT user_id FROM actor)
              JOIN preference_learning_state state ON state.id = 'default'
-             WHERE feedback.user_id = ?
-               AND feedback.last_event_at >= state.cold_start_started_at
-               AND (feedback.effective_read = 1 OR feedback.deep_read = 1
-                    OR feedback.completed_read = 1 OR feedback.continue_count > 0
-                    OR feedback.repeat_open_count > 0
-                    OR (feedback.open_count > 0 AND feedback.max_duration_ms >= 30000
-                        AND feedback.quick_exit = 0))
-               AND feedback.manual_delete = 0
+             WHERE (personal.liked = 1 OR (
+                    feedback.last_event_at >= state.cold_start_started_at
+                    AND (feedback.effective_read = 1 OR feedback.deep_read = 1
+                         OR feedback.completed_read = 1 OR feedback.continue_count > 0
+                         OR feedback.repeat_open_count > 0
+                         OR (feedback.open_count > 0 AND feedback.max_duration_ms >= 30000
+                             AND feedback.quick_exit = 0))))
+               AND COALESCE(feedback.manual_delete, 0) = 0
+               AND NOT EXISTS (SELECT 1 FROM archive_dispositions disposition
+                   WHERE disposition.user_id = (SELECT user_id FROM actor) AND disposition.archive_id = archive.id
+                     AND disposition.disposition = 'manual_delete')
                AND association.tag_id IN ({placeholders})
          ) evidence
          WHERE evidence.evidence_rank <= 100

@@ -288,6 +288,15 @@ impl RandomService {
                 .context("failed to load random archive path permissions")?
         };
 
+        // Keep the original query scope for recall; the random baseline's sampled permitted
+        // IDs are not a restriction on which same-tag archives may be recalled. Final recall
+        // hydration still applies these filters and the actor's path permission.
+        let mut recall_filters = filters.clone();
+        // Recall hydrates paths before its LIMIT. Applying the same permission list here keeps
+        // restricted users from exhausting the recall window with inaccessible archives.
+        if role != "admin" && !user_paths.is_empty() {
+            recall_filters.path_permissions = Some(user_paths.clone());
+        }
         // Apply path permissions before the random LIMIT. Sampling the whole
         // library first can otherwise produce an empty result when a user has
         // access to only a small subset of archives.
@@ -432,7 +441,7 @@ impl RandomService {
                     user_id,
                     role,
                     &user_paths,
-                    &filters,
+                    &recall_filters,
                     &candidates,
                     &seed_tag_ids,
                     &weighted_recall_ids,
@@ -897,6 +906,7 @@ impl RandomService {
             )
             .await?
         };
+        neighbor_tag_ids.extend(seed_tag_ids.iter().cloned());
         neighbor_tag_ids.extend_from_slice(weighted_tag_ids);
         neighbor_tag_ids.sort();
         neighbor_tag_ids.dedup();
@@ -975,11 +985,25 @@ impl RandomService {
             .map(|id| ((*id).to_string(), PreferenceScore::default()))
             .collect();
 
+        let like_snapshot =
+            tag_seeds::current_like_snapshot(self.query_service.db(), user_id).await?;
+        let liked_tag_seeds =
+            tag_seeds::current_liked_tag_seeds(self.query_service.db(), user_id).await?;
+        let liked_ids: HashSet<String> = sqlx::query_scalar(
+            "SELECT archive_id FROM user_archive_states WHERE user_id = ? AND liked = 1",
+        )
+        .bind(user_id)
+        .fetch_all(self.query_service.db())
+        .await?
+        .into_iter()
+        .collect();
         let evaluation_query = format!(
-            "SELECT a.archive_id, e.decision, e.matched_conditions_json, r.confidence_threshold, COALESCE(r.preference_weight, 1.0) AS preference_weight \
+            "SELECT a.archive_id, e.decision, e.matched_conditions_json, r.confidence_threshold, COALESCE(r.preference_weight, 1.0) AS preference_weight, r.source, c.evidence_json \
              FROM preference_rule_evaluations e \
              JOIN content_analyses a ON a.id = e.analysis_id \
              JOIN preference_rules r ON r.id = e.rule_id AND r.rule_version = e.rule_version \
+             LEFT JOIN preference_rule_candidates c ON c.user_id = r.user_id \
+               AND c.conditions_json = r.conditions_json AND c.source = 'cold_start_v1' \
              WHERE a.archive_id IN ({placeholders}) \
                AND a.status = 'completed' AND e.matched = 1 \
                AND e.decision IN ('keep', 'downrank', 'auto_delete') \
@@ -999,6 +1023,15 @@ impl RandomService {
             .await
             .context("failed to load preference evaluations for random candidates")?
         {
+            let source: String = row.get("source");
+            if source == "learned_cold_start"
+                && !tag_seeds::evidence_is_current(
+                    row.get::<Option<String>, _>("evidence_json").as_deref(),
+                    &like_snapshot,
+                )
+            {
+                continue;
+            }
             let archive_id: String = row.get("archive_id");
             let decision: String = row.get("decision");
             let threshold: f64 = row.get("confidence_threshold");
@@ -1061,9 +1094,7 @@ impl RandomService {
                     }
                     "manual_delete" => {
                         score.signed_score -= 1.0;
-                        if source == "user" {
-                            score.direct_target_preference = -1.0;
-                        }
+                        score.direct_target_preference = -1.0;
                     }
                     "auto_delete" => score.auto_delete = true,
                     _ => {}
@@ -1135,12 +1166,22 @@ impl RandomService {
             }
         }
 
+        // A current explicit like outranks weak quick-exit feedback, but never deletion or
+        // a stronger explicit negative disposition. No event count enters this decision.
+        for archive_id in &liked_ids {
+            if let Some(score) = scores.get_mut(archive_id) {
+                if score.direct_target_preference > -1.0 {
+                    score.direct_target_preference = score.direct_target_preference.max(0.5);
+                }
+            }
+        }
+
         // Learned cold-start rules are evaluated directly against the deterministic profile. The
         // formal path still requires promoted/eligible evidence. Observing ordinary-tag candidates
         // use the separate bounded multiplier below and never become hard rules.
         let learned_rules = match sqlx::query(
             "SELECT candidate.conditions_json, candidate.direction_probability,
-                    candidate.lift, rule.action,
+                    candidate.lift, rule.action, candidate.evidence_json,
                     COALESCE(rule.preference_weight, 1.0) AS preference_weight
              FROM preference_rule_candidates candidate
              JOIN preference_rules rule
@@ -1168,7 +1209,7 @@ impl RandomService {
         };
         let observing_candidates = match sqlx::query(
             "SELECT conditions_json, feature_kind, unique_archive_count,
-                    informative_result_count, positive_support, negative_support, lift
+                    informative_result_count, positive_support, negative_support, lift, evidence_json
              FROM preference_rule_candidates
              WHERE user_id = ? AND source = 'cold_start_v1'
                AND status = 'observing' AND evidence_state = 'observing'",
@@ -1219,6 +1260,12 @@ impl RandomService {
                     );
                     let Ok(profile) = profile else { continue };
                     for learned_rule in &learned_rules {
+                        if !tag_seeds::evidence_is_current(
+                            Some(learned_rule.get::<String, _>("evidence_json").as_str()),
+                            &like_snapshot,
+                        ) {
+                            continue;
+                        }
                         let condition: Value = match serde_json::from_str(
                             learned_rule.get::<String, _>("conditions_json").as_str(),
                         ) {
@@ -1244,6 +1291,12 @@ impl RandomService {
                     }
                     if let Some(metadata_namespaces) = metadata_namespaces.as_ref() {
                         for candidate in &observing_candidates {
+                            if !tag_seeds::evidence_is_current(
+                                Some(candidate.get::<String, _>("evidence_json").as_str()),
+                                &like_snapshot,
+                            ) {
+                                continue;
+                            }
                             if candidate
                                 .get::<Option<String>, _>("feature_kind")
                                 .as_deref()
@@ -1307,6 +1360,16 @@ impl RandomService {
                 score.graph_contribution = graph_score.contribution;
                 graph_attributions = graph_score.edge_attributions;
             }
+            // Reuse the bounded ordinary-tag seed, taking max rather than summing tags so
+            // tag-rich archives and repeated toggles cannot inflate the contribution. This is
+            // only a soft unknown-tier weight: direct negative feedback and discovery survive.
+            let liked_affinity = archive
+                .tags
+                .iter()
+                .filter_map(|tag| liked_tag_seeds.get(&tag.id))
+                .copied()
+                .fold(0.0_f64, f64::max);
+            score.soft_multiplier *= 1.0 + liked_affinity;
             let (tier, weight) = tier_and_weight(&score);
             weighted.push(WeightedArchive {
                 archive,

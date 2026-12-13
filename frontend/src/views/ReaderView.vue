@@ -290,6 +290,7 @@
     :nhentai-candidates="nhentaiCandidates"
     :nhentai-searching="nhentaiSearching"
     :nhentai-search-error="nhentaiSearchError"
+    :tag-removal-error="tagRemovalError || archiveLike.error.value"
     @close="hideInfoPanel"
     @add-tag="handleAddTag"
     @remove-tag="handleRemoveTag"
@@ -511,6 +512,9 @@
           </div>
         </div>
 
+        <!-- 桌面和手机共用的喜欢入口 -->
+        <ArchiveLikeButton :archive="archiveInfo" variant="reader" />
+
         <!-- 右侧工具按钮 -->
         <button type="button" class="toolbar-button flex h-11 w-11 items-center justify-center rounded-lg transition-colors md:hidden" aria-label="更多阅读操作" title="更多阅读操作" @click="showMobileReaderActions = true">
           <svg class="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 6.75h.01M12 12h.01M12 17.25h.01" /></svg>
@@ -695,6 +699,9 @@ import { getApiErrorMessage } from "@/utils/error";
 import LoadingPlaceholder from "@/components/LoadingPlaceholder.vue";
 import ReaderInfoPanel from "@/components/reader/ReaderInfoPanel.vue";
 import ReaderSettingsPanel from "@/components/reader/ReaderSettingsPanel.vue";
+import ArchiveLikeButton from '@/components/ArchiveLikeButton.vue';
+import { invalidatePersonalState, markPersonalNewClearedInCaches, useArchiveLike } from '@/composables/useArchiveLike';
+import { isPersonalLikedTag, isPersonalNewTag } from '@/utils/personalTags';
 
 // Define props to accept class and other attributes
 interface Props {
@@ -725,6 +732,8 @@ const route = useRoute();
 const router = useRouter();
 const queryClient = useQueryClient();
 const titleDisplayStore = useTitleDisplayStore();
+const readerAccountKey = localStorage.getItem('apiKey');
+const readerAccountIsCurrent = () => localStorage.getItem('apiKey') === readerAccountKey;
 const LIBRARY_RETURN_ARCHIVE_KEY = "library-return-archive-id";
 
 const archiveId = computed(() => route.params.id as string);
@@ -924,6 +933,8 @@ const { data: archiveInfo, isLoading: isArchiveLoading } = useQuery({
   queryFn: () => getArchive(archiveId.value),
   enabled: computed(() => !!archiveId.value),
 });
+const archiveLike = useArchiveLike(() => archiveInfo.value);
+const tagRemovalError = ref<string | null>(null);
 const displayTitle = computed(() =>
   archiveDisplayTitle(archiveInfo.value, titleDisplayStore.displayTranslatedTitle),
 );
@@ -955,6 +966,15 @@ const { data: progressData } = useQuery({
   retry: false, // 如果没有进度记录，不重试
 });
 
+// 进度超过首页后服务端会清除 personal:new；每个档案只对账一次，不依赖旧的 tags 快照。
+const refreshedClearedPersonalNew = new Set<string>();
+const refreshClearedPersonalNew = (page: number, id: string) => {
+  if (page <= 1 || !id || refreshedClearedPersonalNew.has(id) || !readerAccountIsCurrent()) return;
+  refreshedClearedPersonalNew.add(id);
+  markPersonalNewClearedInCaches(queryClient, id);
+  void invalidatePersonalState(queryClient);
+};
+
 // 更新进度的mutation
 const updateProgressMutation = useMutation({
   mutationFn: ({
@@ -969,18 +989,25 @@ const updateProgressMutation = useMutation({
     expectedVersion: number;
     readerSessionId?: string | null;
     recommendationSessionId?: string | null;
-  }) => updateProgress(archiveId, { currentPage, expectedVersion, readerSessionId: readerSessionId || undefined, recommendationSessionId: recommendationSessionId || undefined }),
+  }) => {
+    if (!readerAccountIsCurrent()) return Promise.reject(new Error('Reader account changed'));
+    return updateProgress(archiveId, { currentPage, expectedVersion, readerSessionId: readerSessionId || undefined, recommendationSessionId: recommendationSessionId || undefined });
+  },
   onSuccess: (progress, variables) => {
+    if (!readerAccountIsCurrent()) return;
+    refreshClearedPersonalNew(progress.currentPage, variables.archiveId);
     queryClient.setQueryData(["progress", variables.archiveId], progress);
     queryClient.invalidateQueries({ queryKey: ["reading-history"] });
     // 刷新漫画信息（后端可能自动移除了"new"标签）
     queryClient.invalidateQueries({ queryKey: ["archive", variables.archiveId] });
   },
   onError: (error, variables) => {
+    if (!readerAccountIsCurrent()) return;
     console.error("Failed to update progress:", error);
     const status = (error as { response?: { status?: number } }).response?.status;
     if (status === 409) {
       void getProgress(variables.archiveId).then((latest) => {
+        if (!readerAccountIsCurrent()) return;
         queryClient.setQueryData(["progress", variables.archiveId], latest);
         if (variables.archiveId === archiveId.value) {
           currentPage.value = latest.currentPage > 0 ? latest.currentPage : 1;
@@ -1407,6 +1434,7 @@ let readerSessionExited = false;
 let leaveProgressFlushPromise: Promise<void> | null = null;
 
 const emitBehaviorEvent = (eventType: string, payload: Record<string, unknown> = {}) => {
+  if (!readerAccountIsCurrent()) return;
   const archive = archiveId.value;
   if (!archive) return;
   const sessionId = readerSessionKey.value;
@@ -1459,6 +1487,7 @@ const saveProgress = () => {
 };
 
 const flushProgressBeforeLeave = async () => {
+  if (!readerAccountIsCurrent()) return;
   if (leaveProgressFlushPromise) return leaveProgressFlushPromise;
   if (leaveProgressFlushed.value || readerSessionStartPage.value === null) return;
   if (!archiveId.value || currentPage.value <= 0) return;
@@ -1483,6 +1512,8 @@ const flushProgressBeforeLeave = async () => {
   leaveProgressFlushPromise = (async () => {
     try {
       const progress = await updateProgress(flushingArchiveId, request);
+      if (!readerAccountIsCurrent()) return;
+      refreshClearedPersonalNew(progress.currentPage, flushingArchiveId);
       queryClient.setQueryData(["progress", flushingArchiveId], progress);
       queryClient.invalidateQueries({ queryKey: ["reading-history"] });
       if (sessionId === readerSessionKey.value) leaveProgressFlushed.value = true;
@@ -1903,13 +1934,20 @@ const handleAddTag = async (tag: { namespace: string; name: string }) => {
 };
 
 const handleRemoveTag = async (tagId: string) => {
+  if (!readerAccountIsCurrent()) return;
+  tagRemovalError.value = null;
+  const tag = archiveInfo.value?.tags.find((item) => item.id === tagId);
+  if (tag && isPersonalLikedTag(tag)) {
+    await archiveLike.setLiked(false);
+    return;
+  }
   try {
-    // 从档案中移除标签关联
     await removeTagFromArchive(archiveId.value, tagId);
-
-    // 刷新漫画信息
-    queryClient.invalidateQueries({ queryKey: ["archive", archiveId.value] });
+    if (!readerAccountIsCurrent()) return;
+    if (tag && isPersonalNewTag(tag)) markPersonalNewClearedInCaches(queryClient, archiveId.value);
+    await invalidatePersonalState(queryClient);
   } catch (error) {
+    tagRemovalError.value = '未能移除标签，请重试';
     console.error("Failed to remove tag:", error);
   }
 };
@@ -2452,7 +2490,7 @@ onUnmounted(() => {
   }
 
   // 直接保存最新进度
-  if (!leaveProgressFlushed.value && readerSessionStartPage.value !== null && archiveId.value && currentPage.value > 0) {
+  if (readerAccountIsCurrent() && !leaveProgressFlushed.value && readerSessionStartPage.value !== null && archiveId.value && currentPage.value > 0) {
     const finalPage = pendingProgressPage.value || currentPage.value;
     console.log(`Saving final progress on unmount: page ${finalPage}`);
     updateProgressMutation.mutate({

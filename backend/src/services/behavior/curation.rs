@@ -1001,5 +1001,8 @@ mod tests {
     #[test]
     fn rejects_unknown_event_types() {
         assert!(CurationService::validate_event_type("rating").is_err());
+        // Only the authenticated personal-state transaction may emit these durable events.
+        assert!(CurationService::validate_event_type("like").is_err());
+        assert!(CurationService::validate_event_type("unlike").is_err());
     }
 }

@@ -4,7 +4,7 @@
 
     <main class="w-full">
       <RouterView v-slot="{ Component, route: currentRoute }">
-        <KeepAlive :include="cachedViewNames">
+        <KeepAlive :key="authStore.sessionRevision" :include="cachedViewNames">
           <component :is="Component" :key="currentRoute.name" class="w-full"
             @vue:mounted="handleViewEnter($event, currentRoute.name)" />
         </KeepAlive>

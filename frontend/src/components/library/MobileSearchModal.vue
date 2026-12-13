@@ -82,7 +82,7 @@
               <div v-if="selectedTags.length > 0" class="flex flex-wrap gap-1.5 mt-2">
                 <span v-for="tag in selectedTags" :key="tag"
                   class="inline-flex items-center px-2 py-1 rounded text-xs bg-[var(--accent)]/20 text-[var(--accent-ink)] border border-[var(--accent)]/30">
-                  {{ tag }}
+                  {{ tagFilterDisplayText(tag) }}
                   <button class="ml-1" @click="removeTag(tag)">×</button>
                 </span>
               </div>
@@ -212,7 +212,7 @@ import { ref, computed, watch, nextTick, onMounted, onUnmounted } from 'vue'
 import { useQuery } from '@tanstack/vue-query'
 import { getTags } from '@/utils/api'
 import type { SearchParams, Tag } from '@/types/api'
-import { tagDisplayName, tagNamespaceLabel, tagSearchText } from '@/utils/tagDisplay'
+import { tagDisplayName, tagFilterDisplayText, tagNamespaceLabel, tagSearchText } from '@/utils/tagDisplay'
 
 interface Props {
   show: boolean

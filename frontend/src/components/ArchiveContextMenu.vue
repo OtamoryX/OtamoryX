@@ -72,6 +72,8 @@
             阅读
           </button>
 
+          <ArchiveLikeButton v-if="archive" :archive="archive" variant="menu" />
+
           <!-- 编辑元信息 -->
           <button
             type="button"
@@ -278,6 +280,7 @@ import { getCategories, getArchiveCategories } from '@/utils/api'
 import type { Archive, Category } from '@/types/api'
 import { useTitleDisplayStore } from '@/stores/titleDisplay'
 import { archiveDisplaySubtitle, archiveDisplayTitle } from '@/utils/archiveTitle'
+import ArchiveLikeButton from '@/components/ArchiveLikeButton.vue'
 
 interface Props {
   show: boolean
@@ -371,7 +374,7 @@ const adjustMenuPosition = async () => {
 }
 
 const getMenuItems = () =>
-  Array.from(menuRef.value?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]') ?? []);
+  Array.from(menuRef.value?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not(:disabled), [role="menuitemcheckbox"]:not(:disabled)') ?? []);
 
 const handleMenuKeydown = (event: KeyboardEvent) => {
   if (event.key === 'Escape') {

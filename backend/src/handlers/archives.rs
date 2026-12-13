@@ -76,7 +76,7 @@ pub async fn get_archive(
         })
         .collect();
 
-    let archive = Archive {
+    let mut archive = Archive {
         id: archive_data.get("id"),
         title: archive_data.get("title"),
         subtitle: archive_data.get("subtitle"),
@@ -90,7 +90,36 @@ pub async fn get_archive(
         tags,
     };
 
+    crate::services::personal_state::hydrate_archive_tags(
+        &pool,
+        &auth.user_id,
+        std::slice::from_mut(&mut archive),
+    )
+    .await
+    .map_err(|error| {
+        tracing::error!(%error, "personal state hydration failed");
+        StatusCode::INTERNAL_SERVER_ERROR
+    })?;
     Ok(Json(archive))
+}
+
+pub async fn set_archive_like(
+    State(pool): State<Pool<Sqlite>>,
+    Path(archive_id): Path<String>,
+    axum::extract::Extension(auth): axum::extract::Extension<AuthInfo>,
+    Json(request): Json<crate::services::personal_state::SetLikeRequest>,
+) -> Result<Json<crate::services::personal_state::LikeState>, StatusCode> {
+    path_permission::authorize_archive_access(&pool, &auth, &archive_id).await?;
+    crate::services::personal_state::set_liked(&pool, &auth.user_id, &archive_id, &request)
+        .await
+        .map(Json)
+        .map_err(|error| match error {
+            crate::services::personal_state::SetLikeError::Conflict => StatusCode::CONFLICT,
+            error => {
+                tracing::error!(%error, "like mutation failed");
+                StatusCode::INTERNAL_SERVER_ERROR
+            }
+        })
 }
 
 pub async fn get_archive_page(
@@ -500,7 +529,10 @@ pub async fn add_tag_to_archive(
 
     // Canonical themes have their own content-analysis relation and cannot be ordinary archive
     // tags. Keep the lookup after archive authorization so this route does not leak tag state.
-    let tag_namespace = sqlx::query_scalar::<_, String>("SELECT namespace FROM tags WHERE id = ?")
+    if request.tag_id.starts_with("personal-") {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    let tag_identity = sqlx::query("SELECT namespace, name FROM tags WHERE id = ?")
         .bind(&request.tag_id)
         .fetch_optional(&pool)
         .await
@@ -509,7 +541,12 @@ pub async fn add_tag_to_archive(
             StatusCode::INTERNAL_SERVER_ERROR
         })?
         .ok_or(StatusCode::NOT_FOUND)?;
-    if is_system_managed_theme_namespace(&tag_namespace) {
+    if is_system_managed_theme_namespace(tag_identity.get("namespace"))
+        || crate::services::personal_state::is_personal_content_tag(
+            tag_identity.get("namespace"),
+            tag_identity.get("name"),
+        )
+    {
         return Err(StatusCode::BAD_REQUEST);
     }
 
@@ -553,6 +590,29 @@ pub async fn remove_tag_from_archive(
     let _archive_path =
         path_permission::authorize_archive_access(&pool, &auth, &archive_id).await?;
 
+    match tag_id.as_str() {
+        crate::services::personal_state::NEW_TAG_ID => {
+            crate::services::personal_state::clear_new(&pool, &auth.user_id, &archive_id)
+                .await
+                .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+            return Ok(StatusCode::OK);
+        }
+        crate::services::personal_state::LIKED_TAG_ID => {
+            crate::services::personal_state::set_liked(
+                &pool,
+                &auth.user_id,
+                &archive_id,
+                &crate::services::personal_state::SetLikeRequest {
+                    liked: false,
+                    expected_version: None,
+                },
+            )
+            .await
+            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+            return Ok(StatusCode::OK);
+        }
+        _ => {}
+    }
     // 移除标签关联
     let result = sqlx::query!(
         "DELETE FROM archive_tags WHERE archive_id = ? AND tag_id = ?",

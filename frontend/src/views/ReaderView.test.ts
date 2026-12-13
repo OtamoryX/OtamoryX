@@ -6,7 +6,8 @@ import { defineComponent, h } from "vue";
 import { createMemoryHistory, createRouter, RouterView } from "vue-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import ReaderView from "./ReaderView.vue";
-import { getArchive, getArchivePage, getCollection, getPlugins, getProgress, recordBehaviorEvent, updateProgress } from "@/utils/api";
+import ReaderInfoPanel from '@/components/reader/ReaderInfoPanel.vue';
+import { getArchive, getArchivePage, getCollection, getPlugins, getProgress, recordBehaviorEvent, updateProgress, setArchiveLike, removeTagFromArchive } from "@/utils/api";
 import type { Archive, BehaviorEventRequest, ReadingProgress } from "@/types/api";
 
 vi.mock("@/utils/api", () => ({
@@ -25,6 +26,7 @@ vi.mock("@/utils/api", () => ({
   retryArchiveTitleTranslation: vi.fn(),
   searchEhentaiCandidates: vi.fn(),
   searchNhentaiCandidates: vi.fn(),
+  setArchiveLike: vi.fn(),
 }));
 vi.mock("@/stores/titleDisplay", () => ({
   useTitleDisplayStore: () => ({ displayTranslatedTitle: false }),
@@ -81,6 +83,12 @@ const turnTo = async (page: number) => {
 
 beforeEach(() => {
   vi.resetAllMocks();
+  const storage = new Map<string, string>([['apiKey', 'sample-user-key']]);
+  vi.stubGlobal('localStorage', {
+    getItem: (key: string) => storage.get(key) ?? null,
+    setItem: (key: string, value: string) => storage.set(key, value),
+    removeItem: (key: string) => storage.delete(key),
+  });
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
   vi.setSystemTime(new Date("2026-01-01T00:00:00Z"));
   vi.spyOn(console, "log").mockImplementation(() => {});
@@ -112,6 +120,60 @@ afterEach(() => {
   vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+});
+
+describe('reader personal tags', () => {
+  it('removes liked via the shared like mutation, never a generic tag write', async () => {
+    vi.mocked(getArchive).mockResolvedValue({ ...archive('a'), tags: [{ id: 'personal-liked', namespace: 'personal', name: 'liked' }] });
+    vi.mocked(setArchiveLike).mockResolvedValue({ liked: false, version: 2 });
+    await openReader();
+    wrapper!.getComponent(ReaderInfoPanel).vm.$emit('remove-tag', 'personal-liked');
+    await flushPromises();
+    expect(setArchiveLike).toHaveBeenCalledExactlyOnceWith('a', false);
+    expect(removeTagFromArchive).not.toHaveBeenCalled();
+  });
+
+  it('clears personal new via its reserved id and invalidates all affected lists', async () => {
+    vi.mocked(getArchive).mockResolvedValue({ ...archive('a'), tags: [{ id: 'personal-new', namespace: 'personal', name: 'new' }] });
+    const invalidate = vi.spyOn(queryClient, 'invalidateQueries');
+    await openReader();
+    wrapper!.getComponent(ReaderInfoPanel).vm.$emit('remove-tag', 'personal-new');
+    await flushPromises();
+    expect(removeTagFromArchive).toHaveBeenCalledExactlyOnceWith('a', 'personal-new');
+    expect(setArchiveLike).not.toHaveBeenCalled();
+    expect(invalidate).toHaveBeenCalledWith(expect.objectContaining({ predicate: expect.any(Function) }));
+  });
+
+  it('refreshes cleared personal new from progress without trusting stale tags', async () => {
+    const invalidate = vi.spyOn(queryClient, 'invalidateQueries');
+    const router = await openReader();
+    await turnTo(9);
+    await router.push('/library');
+    await flushPromises();
+    expect(updateProgress).toHaveBeenCalled();
+    const personalRefreshes = invalidate.mock.calls.filter(([options]) =>
+      typeof options === 'object' && options !== null && 'predicate' in options,
+    );
+    expect(personalRefreshes).toHaveLength(1);
+  });
+
+  it('does not save the old reader progress under a switched account', async () => {
+    await openReader();
+    await turnTo(9);
+    localStorage.setItem('apiKey', 'sample-other-user-key');
+    wrapper!.unmount();
+    wrapper = undefined;
+    await flushPromises();
+    expect(updateProgress).not.toHaveBeenCalled();
+  });
+
+  it('does not clear a reserved personal state for a previous account', async () => {
+    await openReader();
+    localStorage.setItem('apiKey', 'sample-other-user-key');
+    wrapper!.getComponent(ReaderInfoPanel).vm.$emit('remove-tag', 'personal-new');
+    await flushPromises();
+    expect(removeTagFromArchive).not.toHaveBeenCalled();
+  });
 });
 
 describe("reader session start and exit collection", () => {

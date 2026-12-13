@@ -79,7 +79,7 @@ impl super::TrashService {
                 trash_path.display()
             )
         })?;
-        let metadata_json =
+        let mut metadata_json =
             serde_json::to_string(&snapshot).context("failed to encode archive snapshot")?;
         let result = async {
             let mut tx = self
@@ -87,6 +87,10 @@ impl super::TrashService {
                 .begin()
                 .await
                 .context("failed to start trash transaction")?;
+            sqlx::query("UPDATE archives SET id = id WHERE id = ?").bind(archive_id).execute(&mut *tx).await?;
+            super::snapshot::refresh_personal_state_snapshot(&mut tx, &mut snapshot).await?;
+            metadata_json = serde_json::to_string(&snapshot)?;
+            crate::services::personal_state::enqueue_archive_state_refresh(&mut tx, archive_id, false).await?;
             let deleted = sqlx::query("DELETE FROM archives WHERE id = ?")
                 .bind(archive_id)
                 .execute(&mut *tx)
@@ -150,6 +154,7 @@ impl super::TrashService {
         }
 
         notify_tag_cooccurrence_rebuild();
+        crate::services::preferences::learning::notify_preference_learning_worker();
 
         Ok(TrashEntry {
             id: entry_id,
@@ -214,7 +219,7 @@ impl super::TrashService {
             )
         })?;
 
-        let metadata_json =
+        let mut metadata_json =
             serde_json::to_string(&snapshot).context("failed to encode archive snapshot")?;
         let result = async {
             let mut tx = self
@@ -222,6 +227,9 @@ impl super::TrashService {
                 .begin()
                 .await
                 .context("failed to start version cleanup transaction")?;
+            sqlx::query("UPDATE archives SET id = id WHERE id = ?").bind(archive_id).execute(&mut *tx).await?;
+            super::snapshot::refresh_personal_state_snapshot(&mut tx, &mut snapshot).await?;
+            metadata_json = serde_json::to_string(&snapshot)?;
             let operation_status = sqlx::query_scalar::<_, String>(
                 "SELECT status FROM trash_operations
                  WHERE id = ? AND user_id = ? AND operation_type = 'version_cleanup'",
@@ -236,6 +244,7 @@ impl super::TrashService {
             let migration_snapshot =
                 migrate_version_relations(&mut tx, archive_id, keep_archive_id, keeper_pages)
                     .await?;
+            crate::services::personal_state::enqueue_archive_state_refresh(&mut tx, archive_id, false).await?;
             let deleted = sqlx::query("DELETE FROM archives WHERE id = ?")
                 .bind(archive_id)
                 .execute(&mut *tx)
@@ -307,6 +316,7 @@ impl super::TrashService {
         }
 
         notify_tag_cooccurrence_rebuild();
+        crate::services::preferences::learning::notify_preference_learning_worker();
 
         Ok(TrashEntry {
             id: entry_id,

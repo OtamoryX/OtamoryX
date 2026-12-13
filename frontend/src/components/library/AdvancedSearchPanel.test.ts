@@ -53,6 +53,18 @@ describe("AdvancedSearchPanel fixed-panel placeholder", () => {
     expect(FakeResizeObserver.instances[0]!.disconnect).toHaveBeenCalled();
   });
 
+  it('keeps personal new filter identity while localizing the selected label', async () => {
+    const wrapper = mountPanel();
+    await wrapper.setProps({ currentFilters: { tags: ['personal:new', 'personal:liked'] } });
+    await flushPromises();
+    expect(wrapper.text()).toContain('个人:新入库');
+    expect(wrapper.text()).toContain('个人:喜欢');
+    await wrapper.get('button[aria-label="移除标签 personal:liked"]').trigger('click');
+    await wrapper.findAll('button').find((button) => button.text().includes('应用筛选'))!.trigger('click');
+    expect(wrapper.emitted('apply-filters')?.at(-1)).toEqual([expect.objectContaining({ tags: ['personal:new'] })]);
+    wrapper.unmount();
+  });
+
   it("does not reserve height while closed and releases it after closing", async () => {
     vi.spyOn(HTMLElement.prototype, "getBoundingClientRect")
       .mockReturnValue({ height: 202 } as DOMRect);

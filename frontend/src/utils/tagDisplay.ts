@@ -19,18 +19,31 @@ const namespaceLabels: Record<string, string> = {
   publisher: "出版社",
   scanlator: "汉化组",
   genre: "题材",
+  personal: "个人",
 };
 
 export const tagNamespaceLabel = (namespace: string): string =>
   namespaceLabels[namespace.trim().toLowerCase()] || namespace;
 
-export const tagDisplayName = (tag: Pick<Tag, "name" | "localizedName">): string =>
-  tag.localizedName?.trim() || tag.name;
+export const tagDisplayName = (tag: Pick<Tag, "name" | "localizedName"> & { namespace?: string }): string => {
+  if (tag.namespace?.toLowerCase() === 'personal') {
+    if (tag.name.toLowerCase() === 'new') return '新入库';
+    if (tag.name.toLowerCase() === 'liked') return '喜欢';
+  }
+  return tag.localizedName?.trim() || tag.name;
+};
 
 export const tagDisplayText = (tag: Tag, showNamespace = true): string =>
   showNamespace && tag.namespace
     ? `${tagNamespaceLabel(tag.namespace)}:${tagDisplayName(tag)}`
     : tagDisplayName(tag);
+
+export const tagFilterDisplayText = (identity: string): string => {
+  const [namespace, ...parts] = identity.split(':');
+  return namespace?.toLowerCase() === 'personal'
+    ? tagDisplayText({ id: identity, namespace, name: parts.join(':') })
+    : identity;
+};
 
 /** Match both the canonical English identity and the localized UI label. */
 export const tagSearchText = (tag: Tag): string =>

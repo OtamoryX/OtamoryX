@@ -132,58 +132,62 @@
         <div
           v-for="member in visibleMembers"
           :key="member.archive.id"
-          role="button"
-          tabindex="0"
-          class="relative w-full py-2.5 border-t border-[var(--border)] flex items-center gap-2.5 text-left cursor-pointer"
+          class="relative w-full border-t border-[var(--border)] flex items-center gap-2.5"
           :class="member.matchesFilter ? 'bg-[var(--accent)]/5' : ''"
-          @click="openReader(member.archive.id)"
-          @keydown.enter="openReader(member.archive.id)"
-          @keydown.space.prevent="openReader(member.archive.id)"
         >
-          <div
-            class="w-7 h-10 rounded-sm bg-[var(--bg-tertiary)] flex-shrink-0 overflow-hidden"
+          <button
+            type="button"
+            role="button"
+            class="flex min-w-0 flex-1 items-center gap-2.5 py-2.5 text-left cursor-pointer focus-visible:outline-none"
+            :aria-label="`阅读 ${member.archive.title}`"
+            @click="openReader(member.archive.id)"
           >
-            <img
-              v-if="memberCovers[member.archive.id]"
-              :src="memberCovers[member.archive.id]"
-              :alt="member.archive.title"
-              class="w-full h-full object-cover"
-            />
-          </div>
-          <div class="min-w-0 flex-1">
             <div
-              class="text-xs font-medium text-[var(--text-primary)] truncate"
+              class="w-7 h-10 rounded-sm bg-[var(--bg-tertiary)] flex-shrink-0 overflow-hidden"
             >
-              {{ memberLabel(member) }}
+              <img
+                v-if="memberCovers[member.archive.id]"
+                :src="memberCovers[member.archive.id]"
+                :alt="member.archive.title"
+                class="w-full h-full object-cover"
+              />
             </div>
-            <div
-              class="mt-0.5 text-[10px] text-[var(--text-tertiary)] truncate"
-            >
-              {{ member.archive.title }}
-            </div>
-            <div
-              v-if="member.matchesFilter"
-              class="mt-0.5 text-[10px] text-[var(--accent-ink)]"
-            >
-              命中当前筛选
-            </div>
-            <div class="mt-1 flex items-center gap-2">
+            <div class="min-w-0 flex-1">
               <div
-                class="h-1 flex-1 overflow-hidden rounded-full bg-[var(--bg-tertiary)]"
+                class="text-xs font-medium text-[var(--text-primary)] truncate"
               >
-                <div
-                  class="h-full bg-[var(--accent)]"
-                  :style="{
-                    width: `${progressPercentage(member.archive.id)}%`,
-                  }"
-                />
+                {{ memberLabel(member) }}
               </div>
-              <span class="shrink-0 text-[10px] text-[var(--text-tertiary)]">{{
-                progressLabel(member.archive.id)
-              }}</span>
+              <div
+                class="mt-0.5 text-[10px] text-[var(--text-tertiary)] truncate"
+              >
+                {{ member.archive.title }}
+              </div>
+              <div
+                v-if="member.matchesFilter"
+                class="mt-0.5 text-[10px] text-[var(--accent-ink)]"
+              >
+                命中当前筛选
+              </div>
+              <div class="mt-1 flex items-center gap-2">
+                <div
+                  class="h-1 flex-1 overflow-hidden rounded-full bg-[var(--bg-tertiary)]"
+                >
+                  <div
+                    class="h-full bg-[var(--accent)]"
+                    :style="{
+                      width: `${progressPercentage(member.archive.id)}%`,
+                    }"
+                  />
+                </div>
+                <span class="shrink-0 text-[10px] text-[var(--text-tertiary)]">{{
+                  progressLabel(member.archive.id)
+                }}</span>
+              </div>
             </div>
-          </div>
-          <div class="flex items-center gap-0.5">
+          </button>
+          <div class="flex items-center gap-0.5 shrink-0">
+            <ArchiveLikeButton :archive="member.archive" />
             <span class="hidden md:inline-flex p-1 text-[var(--text-tertiary)]"
               ><BookOpenIcon class="w-4 h-4"
             /></span>
@@ -233,6 +237,7 @@
 
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from "vue";
+import ArchiveLikeButton from '@/components/ArchiveLikeButton.vue';
 import {
   BookOpenIcon,
   EllipsisVerticalIcon,
@@ -370,19 +375,27 @@ const formatSize = (bytes: number) =>
   bytes >= 1024 * 1024
     ? `${(bytes / 1024 / 1024).toFixed(1)} MB`
     : `${Math.ceil(bytes / 1024)} KB`;
+const detailMemberKey = computed(() =>
+  props.detail
+    ? [props.detail.collection.id, props.detail.collection.coverArchiveId ?? "", ...props.detail.members.map((member) => member.archive.id)].join("|")
+    : "",
+);
+const detailReviewKey = computed(() => collectionReviews.value.map((review) => review.id).join("|"));
+// Personal tag patches replace archive objects; only real member/review changes reload
+// covers and progress, and only they reset the member filter.
 watch(
-  [() => props.detail, collectionReviews],
-  ([detail]) => {
-    void loadCovers(detail);
+  [detailMemberKey, detailReviewKey],
+  () => {
+    void loadCovers(props.detail);
   },
   { immediate: true },
 );
 watch(
-  () => props.detail,
-  (detail) => {
+  detailMemberKey,
+  () => {
     onlyMatching.value = false;
     memberActionId.value = null;
-    void loadMemberProgress(detail);
+    void loadMemberProgress(props.detail);
   },
   { immediate: true },
 );
