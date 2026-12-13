@@ -409,6 +409,68 @@ async fn stale_explicit_like_evidence_is_rejected_after_unlike_or_tag_change() {
         .is_empty());
 }
 
+#[tokio::test]
+async fn prepared_preferences_and_behavior_are_matched_per_archive_and_user() {
+    let pool = sqlx::sqlite::SqlitePoolOptions::new()
+        .max_connections(1)
+        .connect("sqlite::memory:")
+        .await
+        .unwrap();
+    crate::database::run_sqlite_migrations(&pool).await.unwrap();
+    sqlx::query(
+        "INSERT INTO users(id,username,password_hash,api_key) VALUES
+          ('reader','reader','sample','sample-reader'),('other','other','sample','sample-other');
+         INSERT INTO user_behavior_events(id,user_id,archive_id,event_type,occurred_at) VALUES
+          ('a','reader','soft','open',CURRENT_TIMESTAMP),
+          ('b','reader','soft','continue_reading',CURRENT_TIMESTAMP),
+          ('c','reader','soft','repeat_open',CURRENT_TIMESTAMP),
+          ('d','reader','plain','page_turn',CURRENT_TIMESTAMP),
+          ('e','other','plain','open',CURRENT_TIMESTAMP);
+         INSERT INTO preference_rule_candidates(id,user_id,condition_key,conditions_json,status,
+           evidence_state,source,feature_kind,direction_probability,lift,unique_archive_count,
+           informative_result_count,positive_support,negative_support) VALUES
+          ('rule','reader','formal','{\"feature\":\"tag:general:formal\",\"operator\":\"eq\",\"value\":1}',
+           'promoted','eligible','cold_start_v1','binary',0.8,-0.5,8,8,0,8),
+          ('hint','reader','soft','{\"feature\":\"tag:general:soft\",\"operator\":\"eq\",\"value\":1}',
+           'observing','observing','cold_start_v1','binary',0.8,0.2,8,8,8,0);
+         INSERT INTO preference_rules(id,user_id,name,rule_version,conditions_json,action,enabled,source,preference_weight)
+          SELECT 'formal','reader','sample','1',conditions_json,'downrank',1,'learned_cold_start',1.5
+          FROM preference_rule_candidates WHERE id='rule';",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    for id in ["formal", "soft", "plain"] {
+        let profile = serde_json::json!({"profileVersion":"profile-v1", "contentFingerprint":id,
+            "expectedPageCount":1,"actualPageCount":1,"sampledPageCount":1,"decodedPageCount":1,
+            "coverage":1.0,"features":[{"key":format!("tag:general:{id}"),"value":1.0,"kind":"binary"}],"measurements":{}});
+        sqlx::query("INSERT INTO archives(id,title,path,file_hash,file_size,page_count) VALUES (?1,?1,?1,?1,1,1)")
+            .bind(id).execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO archive_content_profiles(id,archive_id,content_fingerprint,profile_version,status,profile_json,
+            expected_page_count,actual_page_count,sampled_page_count,decoded_page_count,coverage)
+            VALUES (?1,?1,?1,'profile-v1','completed',?2,1,1,1,1,1)")
+            .bind(id).bind(profile.to_string()).execute(&pool).await.unwrap();
+    }
+    let service = RandomService::new(pool);
+    let candidates = || vec![archive("formal"), archive("soft"), archive("plain")];
+    let rows = service
+        .score_candidates("reader", candidates(), None)
+        .await
+        .unwrap();
+    assert_eq!(rows[0].tier, PreferenceTier::Downrank);
+    assert!((rows[0].weight - 0.08 / (1.0 + 0.8 * 1.5)).abs() < 1e-9);
+    assert_eq!(rows[1].tier, PreferenceTier::Unknown);
+    assert!((rows[1].weight - (1.0 + 0.03 + 0.10 + 0.08 + 0.05) * 1.1).abs() < 1e-9);
+    assert_eq!(rows[2].weight, 1.0);
+    let other = service
+        .score_candidates("other", candidates(), None)
+        .await
+        .unwrap();
+    assert_eq!(other[0].weight, 1.0);
+    assert_eq!(other[1].weight, 1.0);
+    assert!((other[2].weight - 1.08).abs() < 1e-9);
+}
+
 #[test]
 fn exploration_ratio_defaults_and_rejects_out_of_range_values() {
     let params = RandomArchiveParams {
