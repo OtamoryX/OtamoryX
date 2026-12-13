@@ -174,7 +174,7 @@
                 <div
                   class="h-full bg-[var(--accent)]"
                   :style="{
-                    width: `${memberProgress[member.archive.id]?.progressPercentage ?? 0}%`,
+                    width: `${progressPercentage(member.archive.id)}%`,
                   }"
                 />
               </div>
@@ -337,10 +337,20 @@ const loadMemberProgress = async (detail: CollectionDetail | null) => {
     );
   }
 };
-const progressLabel = (archiveId: string) => {
+const progressPercentage = (archiveId: string) => {
   const progress = memberProgress.value[archiveId];
-  return progress ? `${Math.round(progress.progressPercentage)}%` : "未读";
+  // Batch responses use an empty ID for synthetic unread records; page 1 and
+  // a zero ratio can also belong to a real reading record.
+  if (!progress?.id) return 0;
+  const ratio = progress.progressPercentage;
+  return typeof ratio === "number" && Number.isFinite(ratio)
+    ? Math.round(Math.min(1, Math.max(0, ratio)) * 100)
+    : 0;
 };
+const progressLabel = (archiveId: string) =>
+  memberProgress.value[archiveId]?.id
+    ? `${progressPercentage(archiveId)}%`
+    : "未读";
 const openReader = (archiveId?: string) => {
   if (archiveId) emit("openReader", archiveId, props.detail?.collection.id);
 };
