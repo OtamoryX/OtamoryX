@@ -63,6 +63,51 @@ describe("ArchiveThumbnailCard accessible interactions", () => {
     wrapper.unmount();
   });
 
+  it("does not show a like control on list cards", () => {
+    const wrapper = mount(ArchiveThumbnailCard, { props: { archive }, global: { plugins: [[VueQueryPlugin, { queryClient: new QueryClient() }]] } });
+    expect(wrapper.find('.archive-like').exists()).toBe(false);
+    expect(wrapper.findAll('button').some(button => /喜欢/.test(button.attributes('aria-label') ?? button.text()))).toBe(false);
+    wrapper.unmount();
+  });
+
+  it("previews content first and reveals only the remaining tags without opening the card", async () => {
+    const tags = [
+      { id: 'sample-date', namespace: 'date_added', name: '1793567336' },
+      { id: 'sample-iso', namespace: 'date_added_iso8601', name: '2026-11-01T21:08:56Z' },
+      ...['自然', '日常', '旅行', '山间'].map((name, index) => ({ id: `sample-content-${index}`, namespace: 'genre', name })),
+    ];
+    const wrapper = mount(ArchiveThumbnailCard, { props: { archive: { ...archive, tags } }, attachTo: document.body });
+    expect(wrapper.findAll('.tag-chip').map(chip => chip.text())).toEqual(['自然', '日常', '旅行']);
+    await wrapper.get('.archive-tag-overflow-trigger').trigger('click');
+    await flushPromises();
+    const panel = document.querySelector('.archive-tag-popover')!;
+    expect(Array.from(panel.querySelectorAll('button')).map(button => button.textContent)).toEqual(['题材:山间', 'date_added:1793567336', 'date_added_iso8601:2026-11-01T21:08:56Z']);
+    (panel.querySelector('button') as HTMLButtonElement).click();
+    await flushPromises();
+    expect(wrapper.emitted('tag-click')?.[0]).toEqual([tags[5]]);
+    expect(wrapper.emitted('click')).toBeUndefined();
+    wrapper.unmount();
+  });
+
+  it("keeps mobile previews compact and counts all remaining tags", () => {
+    vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() }));
+    const tags = ['自然', '日常', '旅行', '山间'].map((name, index) => ({ id: `sample-mobile-${index}`, namespace: 'genre', name }));
+    const wrapper = mount(ArchiveThumbnailCard, { props: { archive: { ...archive, tags } } });
+    expect(wrapper.findAll('.tag-chip').map(chip => chip.text())).toEqual(['自然']);
+    expect(wrapper.get('.archive-tag-overflow-trigger').text()).toBe('+3');
+    wrapper.unmount();
+  });
+
+  it("does not start the card long-press gesture from the mobile tag preview", async () => {
+    vi.useFakeTimers();
+    const wrapper = mount(ArchiveThumbnailCard, { props: { archive } });
+    await wrapper.get('.tag-chip').trigger('touchstart', { touches: [{ clientX: 10, clientY: 10 }] });
+    vi.advanceTimersByTime(600);
+    expect(wrapper.emitted('contextmenu')).toBeUndefined();
+    wrapper.unmount();
+    vi.useRealTimers();
+  });
+
   it("shows a fallback after a broken image and releases its blob", async () => {
     const wrapper = mount(ArchiveThumbnailCard, { props: { archive }, global: { plugins: [[VueQueryPlugin, { queryClient: new QueryClient() }]] } });
     await flushPromises();

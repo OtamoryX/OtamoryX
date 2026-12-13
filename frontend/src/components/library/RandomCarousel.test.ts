@@ -6,6 +6,8 @@ import { QueryClient, VueQueryPlugin } from "@tanstack/vue-query";
 import { nextTick } from "vue";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import RandomCarousel from "@/components/library/RandomCarousel.vue";
+import ArchiveThumbnailCard from "@/components/ArchiveThumbnailCard.vue";
+import type { Tag } from "@/types/api";
 
 const apiMocks = vi.hoisted(() => ({
   getRandomArchiveSession: vi.fn(),
@@ -116,6 +118,58 @@ describe("RandomCarousel impressions", () => {
     vi.useRealTimers();
     vi.unstubAllGlobals();
     vi.clearAllMocks();
+  });
+
+  it("forwards card tag selection without opening a book or reporting an impression", async () => {
+    const wrapper = mountCarousel();
+    await flushPromises();
+    const tag: Tag = {
+      id: "sample-tag",
+      namespace: "genre",
+      name: "sample",
+    };
+
+    wrapper.getComponent(ArchiveThumbnailCard).vm.$emit("tag-click", tag);
+    await nextTick();
+
+    expect(wrapper.emitted("tag-click")).toEqual([[tag]]);
+    expect(wrapper.emitted("open-archive")).toBeUndefined();
+    expect(wrapper.emitted("archive-contextmenu")).toBeUndefined();
+    expect(apiMocks.reportRandomRecommendationImpressions).not.toHaveBeenCalled();
+    expect(apiMocks.getRandomArchiveSession).toHaveBeenCalledTimes(1);
+    wrapper.unmount();
+  });
+
+  it("resets a filtered session before binding its observer without resetting the same session", async () => {
+    const wrapper = mountCarousel();
+    await flushPromises();
+    const root = wrapper.get(".carousel-scroll").element as HTMLElement;
+    root.scrollLeft = 600;
+    const order: string[] = [];
+    let left = root.scrollLeft;
+    Object.defineProperty(root, "scrollLeft", {
+      configurable: true,
+      get: () => left,
+      set: (value: number) => { left = value; order.push("reset"); },
+    });
+    const observerSpy = vi.spyOn(FakeIntersectionObserver.prototype, "observe")
+      .mockImplementation(function (this: FakeIntersectionObserver) {
+        order.push("observe");
+        expect(root.scrollLeft).toBe(0);
+      });
+    await wrapper.setProps({ searchQuery: "sample-filter" });
+    await flushPromises();
+    expect(order).toEqual(["reset", ...Array(6).fill("observe")]);
+    expect(apiMocks.reportRandomRecommendationImpressions).not.toHaveBeenCalled();
+    observerSpy.mockRestore();
+
+    // A refresh returning the identical session must not unexpectedly move its shelf.
+    root.scrollLeft = 450;
+    apiMocks.getRandomArchiveSession.mockResolvedValue({ ...session, sessionId: "session-2" });
+    await wrapper.get('[aria-label="换一批随机精选"]').trigger("click");
+    await flushPromises();
+    expect(root.scrollLeft).toBe(450);
+    wrapper.unmount();
   });
 
   it("reports each card that entered the viewport exactly once", async () => {

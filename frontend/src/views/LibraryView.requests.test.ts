@@ -6,6 +6,8 @@ import { createPinia } from "pinia";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import LibraryView from "@/views/LibraryView.vue";
 import LibraryTopBar from "@/components/library/LibraryTopBar.vue";
+import LibraryPagination from "@/components/library/LibraryPagination.vue";
+import BaseModal from "@/components/base/BaseModal.vue";
 import { useLibraryStore } from "@/stores/library";
 import { useAuthStore } from "@/stores/auth";
 import type { User } from "@/types/api";
@@ -33,7 +35,10 @@ vi.mock("@/composables/useScrollBoundaryFeedback", () => ({
 
 const mounts: ReturnType<typeof shallowMount>[] = [];
 const clients: QueryClient[] = [];
-const mountLibrary = (beforeMount?: (pinia: ReturnType<typeof createPinia>) => void) => {
+const mountLibrary = (
+  beforeMount?: (pinia: ReturnType<typeof createPinia>) => void,
+  realPageJumpModal = false,
+) => {
   const pinia = createPinia();
   beforeMount?.(pinia);
   const queryClient = new QueryClient({
@@ -43,7 +48,11 @@ const mountLibrary = (beforeMount?: (pinia: ReturnType<typeof createPinia>) => v
   });
   clients.push(queryClient);
   const wrapper = shallowMount(LibraryView, {
-    global: { plugins: [pinia, [VueQueryPlugin, { queryClient }]] },
+    attachTo: realPageJumpModal ? document.body : undefined,
+    global: {
+      plugins: [pinia, [VueQueryPlugin, { queryClient }]],
+      stubs: realPageJumpModal ? { BaseModal: false, teleport: false, transition: false } : {},
+    },
   });
   mounts.push(wrapper);
   const selectView = async (mode: "single" | "collections" | "versions") => {
@@ -86,6 +95,45 @@ afterEach(() => {
 });
 
 describe("LibraryView request ownership", () => {
+  it.each([false, true])("scrolls a collection jump after modal focus restoration (reduced motion: %s)", async (reduced) => {
+    vi.stubGlobal("matchMedia", vi.fn().mockReturnValue({ matches: reduced }));
+    apiMocks.getCollections.mockResolvedValue(
+      Array.from({ length: 500 }, (_, index) => ({ id: `sample-collection-${index}` })),
+    );
+    const { wrapper, selectView } = mountLibrary(undefined, true);
+    await flushPromises();
+    await selectView("collections");
+    const pagination = wrapper.getComponent(LibraryPagination);
+    expect(pagination.props("totalPages")).toBeGreaterThan(2);
+
+    const order: string[] = [];
+    const trigger = document.createElement("button");
+    document.body.append(trigger);
+    trigger.focus();
+    const nativeFocus = trigger.focus.bind(trigger);
+    vi.spyOn(trigger, "focus").mockImplementation(() => {
+      order.push("restore-focus");
+      nativeFocus();
+    });
+    vi.mocked(window.scrollTo).mockImplementation(() => { order.push("scroll-top"); });
+    pagination.vm.$emit("jump");
+    await flushPromises();
+
+    const dialog = document.querySelector('[role="dialog"][aria-label="跳转页码"]')!;
+    const input = dialog.querySelector("input")!;
+    input.value = "2";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    dialog.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    await flushPromises();
+
+    expect(order).toEqual(["restore-focus", "scroll-top"]);
+    expect(window.scrollTo).toHaveBeenLastCalledWith({ top: 0, behavior: reduced ? "auto" : "smooth" });
+    expect(pagination.props("currentPage")).toBe(2);
+    expect(document.activeElement).toBe(trigger);
+    expect(wrapper.findAllComponents(BaseModal).find((modal) => modal.props("title") === "跳转页码")!.props("show")).toBe(false);
+    trigger.remove();
+  });
+
   it("does not restore a library snapshot saved under another account", async () => {
     const snapshot = JSON.stringify({
       userId: "previous-user",

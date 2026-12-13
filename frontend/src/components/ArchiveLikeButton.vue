@@ -73,13 +73,25 @@ onUnmounted(releaseToast);
 .archive-like-menu { display: block; }
 .like-button-menu { width: 100%; justify-content: flex-start; gap: 12px; padding: 10px 16px; border-radius: 0; font-size: 14px; color: var(--text-primary); }
 .like-button-menu .like-heart { width: 16px; height: 16px; }
-.like-button-reader { color: var(--reader-text, #f5efe4); }
-.like-button-reader:hover { background: rgb(255 255 255 / .1); color: var(--seal-on-dark); }
-.like-button-reader.is-liked { color: var(--seal-on-dark); }
+.like-button-reader {
+  width: 44px;
+  height: 44px;
+  color: var(--reader-text, #f3ede2);
+  border: 1px solid rgb(243 237 226 / .14);
+  transition: background-color var(--motion-fast) var(--motion-ease), border-color var(--motion-fast) var(--motion-ease);
+}
+.like-button-reader .like-heart { stroke-width: 2; }
+.like-button-reader:hover:not(:disabled) { background: rgb(243 237 226 / .14); border-color: rgb(243 237 226 / .24); color: var(--reader-text, #f3ede2); }
+.like-button-reader.is-liked,
+.like-button-reader.is-liked:hover:not(:disabled) { color: var(--seal-on-dark); border-color: var(--seal-on-dark); }
+.like-button-reader:focus-visible { outline: 2px solid var(--seal-on-dark); outline-offset: 3px; }
+@media (min-width: 768px) {
+  .like-button-reader { width: 38px; height: 38px; min-width: 38px; min-height: 38px; }
+}
 .like-error { position: absolute; z-index: 30; top: calc(100% + 4px); right: 0; width: 190px; border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; background: var(--bg-card); color: var(--error-ink); font-size: 12px; line-height: 1.5; box-shadow: var(--shadow-card-hover); }
 .like-toast { position: fixed; left: 50%; bottom: calc(env(safe-area-inset-bottom, 0px) + 1.25rem); transform: translateX(-50%); z-index: 80; width: min(22rem, calc(100vw - 2rem)); border: 1px solid var(--border); border-radius: 10px; padding: 10px 14px; background: var(--bg-card); color: var(--error-ink); font-size: 13px; line-height: 1.5; text-align: center; box-shadow: var(--shadow-card-hover); pointer-events: none; }
 .archive-like-menu .like-error { position: static; display: block; width: auto; margin: 0 16px 8px; box-shadow: none; }
-.like-button-reader + .like-error { top: auto; bottom: calc(100% + 8px); }
+.like-button-reader + .like-error { top: auto; bottom: calc(100% + 96px); }
 @media (prefers-reduced-motion: reduce) {
   .like-heart { transition: none; }
   .like-button:not(:disabled):active .like-heart { scale: 1; }

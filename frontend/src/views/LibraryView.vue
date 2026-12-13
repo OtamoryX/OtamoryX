@@ -52,6 +52,7 @@
           :created-before="advancedFilters.createdBefore"
           @open-archive="(archiveId, recommendationSessionId, recommendationPosition, cover) => openReader(archiveId, undefined, recommendationSessionId, recommendationPosition, cover)"
           @archive-contextmenu="handleArchiveContextMenu"
+          @tag-click="handleTagClick"
         />
 
         <!-- 活跃筛选 chips 条（桌面端与移动端共用）-->
@@ -251,57 +252,13 @@
               @contextmenu="handleCollectionContextMenu"
             />
           </div>
-          <div
-            v-if="collectionTotalPages > 1"
-            class="flex items-center justify-center space-x-1.5 px-4 py-4"
-          >
-            <button
-              :disabled="collectionPage === 1"
-              class="min-h-10 px-3 py-1 text-xs rounded border border-[var(--border)] text-[var(--text-secondary)] hover:bg-[var(--bg-tertiary)] disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
-              @click="goToCollectionPage(collectionPage - 1)"
-            >
-              上一页
-            </button>
-            <button
-              v-if="collectionShowFirstPage"
-              :class="collectionPageButtonClass(1)"
-              @click="goToCollectionPage(1)"
-            >
-              1
-            </button>
-            <span
-              v-if="collectionShowLeftEllipsis"
-              class="px-1 text-[var(--text-tertiary)] text-xs"
-              >...</span
-            >
-            <button
-              v-for="page in collectionVisiblePages"
-              :key="page"
-              :class="collectionPageButtonClass(page)"
-              @click="goToCollectionPage(page)"
-            >
-              {{ page }}
-            </button>
-            <span
-              v-if="collectionShowRightEllipsis"
-              class="px-1 text-[var(--text-tertiary)] text-xs"
-              >...</span
-            >
-            <button
-              v-if="collectionShowLastPage"
-              :class="collectionPageButtonClass(collectionTotalPages)"
-              @click="goToCollectionPage(collectionTotalPages)"
-            >
-              {{ collectionTotalPages }}
-            </button>
-            <button
-              :disabled="collectionPage === collectionTotalPages"
-              class="min-h-10 px-3 py-1 text-xs rounded border border-[var(--border)] text-[var(--text-secondary)] hover:bg-[var(--bg-tertiary)] disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
-              @click="goToCollectionPage(collectionPage + 1)"
-            >
-              下一页
-            </button>
-          </div>
+          <LibraryPagination
+            :current-page="collectionPage"
+            :total-pages="collectionTotalPages"
+            label="合集分页"
+            @change="goToCollectionPage"
+            @jump="openMobilePageJump('collections')"
+          />
         </section>
 
         <section v-else-if="libraryViewMode === 'versions'" class="px-3 pb-6">
@@ -510,66 +467,13 @@
           </div>
 
           <!-- 分页 -->
-          <div
-            v-if="totalPages > 1"
-            class="flex items-center justify-center space-x-1.5 px-4 py-4"
-          >
-            <button
-              :disabled="currentPage === 1"
-              class="min-h-10 px-3 py-1 text-xs rounded border border-[var(--border)] text-[var(--text-secondary)] hover:bg-[var(--bg-tertiary)] disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
-              @click="goToPage(currentPage - 1)"
-            >
-              上一页
-            </button>
-            <button
-              class="min-h-10 min-w-18 px-3 py-1 text-xs rounded border border-[var(--border)] text-[var(--text-secondary)] hover:bg-[var(--bg-tertiary)] md:hidden"
-              title="跳转页码"
-              @click="openMobilePageJump"
-            >
-              {{ currentPage }} / {{ totalPages }}
-            </button>
-            <span class="hidden md:contents">
-              <button
-                v-if="showFirstPage"
-                :class="pageButtonClass(1)"
-                @click="goToPage(1)"
-              >
-                1
-              </button>
-              <span
-                v-if="showLeftEllipsis"
-                class="px-1 text-[var(--text-tertiary)] text-xs"
-                >...</span
-              >
-              <button
-                v-for="page in visiblePages"
-                :key="page"
-                :class="pageButtonClass(page)"
-                @click="goToPage(page)"
-              >
-                {{ page }}
-              </button>
-              <span
-                v-if="showRightEllipsis"
-                class="px-1 text-[var(--text-tertiary)] text-xs"
-                >...</span
-              >
-              <button
-                v-if="showLastPage"
-                :class="pageButtonClass(totalPages)"
-                @click="goToPage(totalPages)"
-              >
-                {{ totalPages }}
-              </button>
-            </span>
-            <button
-              :disabled="currentPage === totalPages"
-              class="min-h-10 px-3 py-1 text-xs rounded border border-[var(--border)] text-[var(--text-secondary)] hover:bg-[var(--bg-tertiary)] disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
-              @click="goToPage(currentPage + 1)"
-            >
-              下一页
-            </button>
-          </div>
+          <LibraryPagination
+            :current-page="currentPage"
+            :total-pages="totalPages"
+            label="书库分页"
+            @change="goToPage"
+            @jump="openMobilePageJump('archives')"
+          />
         </div>
       </div>
     </main>
@@ -667,7 +571,8 @@
           class="w-full rounded border border-[var(--border)] bg-[var(--bg-tertiary)] px-3 py-3 text-center text-base text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
           type="number"
           min="1"
-          :max="totalPages"
+          :max="pageJumpTotalPages"
+          aria-label="跳转页码"
           inputmode="numeric"
         />
         <button
@@ -847,6 +752,7 @@ import { ExclamationTriangleIcon } from "@heroicons/vue/24/outline";
 import { useAuthStore } from "@/stores/auth";
 import { useLibraryStore } from "@/stores/library";
 import LibraryTopBar from "@/components/library/LibraryTopBar.vue";
+import LibraryPagination from "@/components/library/LibraryPagination.vue";
 import CategoryBottomBar from "@/components/library/CategoryBottomBar.vue";
 import RandomCarousel from "@/components/library/RandomCarousel.vue";
 import MobileSearchModal from "@/components/library/MobileSearchModal.vue";
@@ -978,6 +884,12 @@ const currentPage = ref(initialSnapshot?.currentPage ?? 1);
 const collectionPage = ref(1);
 const showMobilePageJump = ref(false);
 const mobilePageJump = ref(currentPage.value);
+const pageJumpTarget = ref<"archives" | "collections">("archives");
+const pageJumpTotalPages = computed(() =>
+  pageJumpTarget.value === "collections"
+    ? collectionTotalPages.value
+    : totalPages.value,
+);
 const libraryViewMode = ref<"single" | "collections" | "versions">("single");
 const selectedCollectionId = ref<string | null>(null);
 const showCollectionReviews = ref(false);
@@ -1537,87 +1449,25 @@ watch(
   { deep: true },
 );
 
-// 分页逻辑
-const visiblePages = computed(() => {
-  const pages: number[] = [];
-  const maxVisible = 5;
-  let start = Math.max(1, currentPage.value - Math.floor(maxVisible / 2));
-  let end = Math.min(totalPages.value, start + maxVisible - 1);
-  if (end - start + 1 < maxVisible) start = Math.max(1, end - maxVisible + 1);
-  for (let i = start; i <= end; i++) {
-    if (i !== 1 && i !== totalPages.value) pages.push(i);
-  }
-  return pages;
-});
-const showFirstPage = computed(
-  () => !visiblePages.value.includes(1) && totalPages.value > 1,
-);
-const showLastPage = computed(
-  () => !visiblePages.value.includes(totalPages.value) && totalPages.value > 1,
-);
-const showLeftEllipsis = computed(
-  () => visiblePages.value.length > 0 && visiblePages.value[0]! > 2,
-);
-const showRightEllipsis = computed(
-  () =>
-    visiblePages.value.length > 0 &&
-    visiblePages.value[visiblePages.value.length - 1]! < totalPages.value - 1,
-);
-
-const pageButtonClass = (page: number) => [
-  "w-7 h-7 text-xs rounded transition-colors",
-  currentPage.value === page
-    ? "bg-[var(--accent)] text-white"
-    : "border border-[var(--border)] text-[var(--text-secondary)] hover:bg-[var(--bg-tertiary)]",
-];
-const collectionVisiblePages = computed(() => {
-  const pages: number[] = [];
-  const maxVisible = 5;
-  let start = Math.max(1, collectionPage.value - Math.floor(maxVisible / 2));
-  let end = Math.min(collectionTotalPages.value, start + maxVisible - 1);
-  if (end - start + 1 < maxVisible)
-    start = Math.max(1, end - maxVisible + 1);
-  for (let page = start; page <= end; page++) {
-    if (page !== 1 && page !== collectionTotalPages.value) pages.push(page);
-  }
-  return pages;
-});
-const collectionShowFirstPage = computed(
-  () =>
-    !collectionVisiblePages.value.includes(1) && collectionTotalPages.value > 1,
-);
-const collectionShowLastPage = computed(
-  () =>
-    !collectionVisiblePages.value.includes(collectionTotalPages.value) &&
-    collectionTotalPages.value > 1,
-);
-const collectionShowLeftEllipsis = computed(
-  () => collectionVisiblePages.value[0]! > 2,
-);
-const collectionShowRightEllipsis = computed(
-  () =>
-    collectionVisiblePages.value[collectionVisiblePages.value.length - 1]! <
-    collectionTotalPages.value - 1,
-);
-const collectionPageButtonClass = (page: number) => [
-  "w-7 h-7 text-xs rounded transition-colors",
-  collectionPage.value === page
-    ? "bg-[var(--accent)] text-white"
-    : "border border-[var(--border)] text-[var(--text-secondary)] hover:bg-[var(--bg-tertiary)]",
-];
-
-const openMobilePageJump = () => {
-  mobilePageJump.value = currentPage.value;
+const openMobilePageJump = (target: "archives" | "collections") => {
+  pageJumpTarget.value = target;
+  mobilePageJump.value =
+    target === "collections" ? collectionPage.value : currentPage.value;
   showMobilePageJump.value = true;
 };
 
-const applyMobilePageJump = () => {
+const applyMobilePageJump = async () => {
+  const target = pageJumpTarget.value;
   const page = Math.max(
     1,
-    Math.min(totalPages.value, Number(mobilePageJump.value) || 1),
+    Math.min(pageJumpTotalPages.value, Number(mobilePageJump.value) || 1),
   );
   showMobilePageJump.value = false;
-  void goToPage(page);
+  // BaseModal restores its trigger's focus when show changes. Let that complete
+  // before navigation scrolls to the new page, including reduced-motion jumps.
+  await nextTick();
+  if (target === "collections") goToCollectionPage(page);
+  else void goToPage(page);
 };
 
 // 事件处理

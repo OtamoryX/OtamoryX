@@ -187,7 +187,6 @@
             </div>
           </button>
           <div class="flex items-center gap-0.5 shrink-0">
-            <ArchiveLikeButton :archive="member.archive" />
             <span class="hidden md:inline-flex p-1 text-[var(--text-tertiary)]"
               ><BookOpenIcon class="w-4 h-4"
             /></span>
@@ -237,7 +236,6 @@
 
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from "vue";
-import ArchiveLikeButton from '@/components/ArchiveLikeButton.vue';
 import {
   BookOpenIcon,
   EllipsisVerticalIcon,

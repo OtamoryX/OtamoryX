@@ -33,10 +33,6 @@
       <div v-else class="hidden sm:block h-4" aria-hidden="true" />
     </div>
 
-    <div class="absolute right-4 top-16 z-20 sm:right-5 sm:top-[84px]">
-      <ArchiveLikeButton :archive="archive" />
-    </div>
-
     <!-- 封面图片（中间）-->
     <div class="relative mx-2 sm:mx-3 aspect-[2/3] bg-[var(--bg-tertiary)] overflow-hidden rounded-md" :data-book-id="archive.id">
       <div
@@ -95,23 +91,29 @@
         <span v-if="archive.pageCount" :class="{ 'sm:ml-1.5': true }"><span class="hidden sm:inline">· </span>{{ archive.pageCount }} 页</span>
       </div>
 
-      <!-- 标签行（最多显示3个）-->
-      <div v-if="nonSystemTags.length > 0" class="hidden sm:flex flex-wrap gap-0.5">
+      <!-- 标签预览：手机1个，桌面最多3个，其余可展开 -->
+      <div v-if="nonSystemTags.length > 0" class="flex flex-nowrap sm:flex-wrap items-center gap-0.5">
         <button
           v-for="tag in displayTags"
           type="button"
           :key="tag.id"
-          class="tag-chip relative z-20 max-w-[96px] truncate rounded-md px-2 py-0 text-xs leading-6 bg-[var(--bg-tertiary)] text-[var(--text-secondary)] transition-colors hover:text-[var(--text-primary)]"
+          class="tag-chip relative z-20 min-w-0 max-w-[96px] truncate rounded-md px-2 py-0 text-xs leading-6 bg-[var(--bg-tertiary)] text-[var(--text-secondary)] transition-colors hover:text-[var(--text-primary)]"
           :title="tagDisplayText(tag)"
           :aria-label="`按标签筛选：${tagDisplayText(tag)}`"
           @click.stop="emit('tag-click', tag)"
+          @touchstart.stop
+          @touchend.stop
+          @touchmove.stop
+          @touchcancel.stop
+          @contextmenu.stop.prevent
         >
           {{ tagDisplayName(tag) }}
         </button>
-        <span
-          v-if="hiddenTagCount > 0"
-          class="text-xs text-[var(--text-tertiary)] px-1 leading-6"
-        >+{{ hiddenTagCount }}</span>
+        <ArchiveTagOverflow
+          v-if="hiddenTags.length > 0"
+          :tags="hiddenTags"
+          @tag-click="emit('tag-click', $event)"
+        />
       </div>
     </div>
   </div>
@@ -124,8 +126,9 @@ import { tagDisplayName, tagDisplayText } from "@/utils/tagDisplay";
 import { getArchiveThumbnail } from "@/utils/api";
 import { useTitleDisplayStore } from "@/stores/titleDisplay";
 import { archiveDisplaySubtitle, archiveDisplayTitle } from "@/utils/archiveTitle";
-import ArchiveLikeButton from '@/components/ArchiveLikeButton.vue';
 import { isPersonalNewTag, isPersonalTag } from '@/utils/personalTags';
+import { sortArchivePreviewTags } from '@/utils/archiveTagPreview';
+import ArchiveTagOverflow from './ArchiveTagOverflow.vue';
 
 interface Props {
   archive: Archive;
@@ -157,11 +160,15 @@ const touchMoved = ref(false);
 const LONG_PRESS_DURATION = 500;
 
 const hasNewTag = computed(() => (props.archive.tags || []).some(isPersonalNewTag));
-const nonSystemTags = computed(() => (props.archive.tags || []).filter(tag => !isPersonalTag(tag)));
+const nonSystemTags = computed(() => sortArchivePreviewTags(props.archive).filter(tag => !isPersonalTag(tag)));
+const compactTagsQuery = typeof window.matchMedia === 'function' ? window.matchMedia('(max-width: 639px)') : null;
+const compactTags = ref(compactTagsQuery?.matches ?? false);
+const updateCompactTags = (event: MediaQueryListEvent) => { compactTags.value = event.matches; };
 
-// 个人状态由角标和喜欢按钮展示，普通标签最多显示三个。
-const displayTags = computed(() => nonSystemTags.value.slice(0, 3));
-const hiddenTagCount = computed(() => Math.max(nonSystemTags.value.length - 3, 0));
+// 个人状态不进入内容标签；手机保留一个预览，桌面最多三个。
+const previewCount = computed(() => compactTags.value ? 1 : 3);
+const displayTags = computed(() => nonSystemTags.value.slice(0, previewCount.value));
+const hiddenTags = computed(() => nonSystemTags.value.slice(previewCount.value));
 
 // 加载缩略图
 const loadThumbnail = async () => {
@@ -180,8 +187,12 @@ const loadThumbnail = async () => {
   }
 };
 
-onMounted(() => { loadThumbnail(); });
+onMounted(() => {
+  loadThumbnail();
+  compactTagsQuery?.addEventListener('change', updateCompactTags);
+});
 onUnmounted(() => {
+  compactTagsQuery?.removeEventListener('change', updateCompactTags);
   disposed = true;
   clearLongPressTimer();
   releaseThumbnail();

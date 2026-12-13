@@ -87,6 +87,7 @@
               :archive="archive"
               @click="(cover) => $emit('open-archive', archive.id, data?.sessionId, position, cover)"
               @contextmenu="$emit('archive-contextmenu', $event, archive, data?.sessionId, position)"
+              @tag-click="$emit('tag-click', $event)"
             />
           </div>
         </template>
@@ -101,7 +102,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, nextTick, onBeforeUnmount, watch } from 'vue'
+import { ref, computed, onBeforeUnmount, watch } from 'vue'
 import { useQuery, useQueryClient } from '@tanstack/vue-query'
 import {
   getRandomArchiveSession,
@@ -109,7 +110,7 @@ import {
 } from '@/utils/api'
 import { useLibraryStore } from '@/stores/library'
 import ArchiveThumbnailCard from '@/components/ArchiveThumbnailCard.vue'
-import type { Archive } from '@/types/api'
+import type { Archive, Tag } from '@/types/api'
 import { getScrollBehavior } from '@/utils/motion'
 
 interface Props {
@@ -131,6 +132,7 @@ const props = withDefaults(defineProps<Props>(), {
 })
 
 defineEmits<{
+  'tag-click': [tag: Tag]
   'open-archive': [archiveId: string, recommendationSessionId?: string, recommendationPosition?: number, cover?: HTMLElement | null]
   'archive-contextmenu': [event: MouseEvent, archive: Archive, recommendationSessionId?: string, recommendationPosition?: number]
 }>()
@@ -293,6 +295,12 @@ watch([() => data.value?.sessionId, carouselScroll, isCollapsed], ([sessionId, r
     const previous = impressions.get(previousId)
     if (previous) pruneImpressions(previous)
   }
+  // Every new session starts at the first slots, before observing its cards.
+  // Direct assignment is immediate even when the shelf's CSS enables smooth scrolling.
+  if (root && sessionId && previousId !== sessionId) {
+    root.scrollLeft = 0
+    updateScrollBounds()
+  }
   if (!sessionId || !root || collapsed || typeof IntersectionObserver === 'undefined') return
 
   let batch = impressions.get(sessionId)
@@ -337,10 +345,6 @@ const toggleCollapse = () => {
   libraryStore.setShowCarousel(!isCollapsed.value)
 }
 
-const resetCarouselPosition = () => {
-  carouselScroll.value?.scrollTo({ left: 0, behavior: 'auto' })
-}
-
 const handleRefresh = async () => {
   if (isRefreshing.value) return
   isRefreshing.value = true
@@ -353,8 +357,6 @@ const handleRefresh = async () => {
     if (batch?.pending.size) await submitDiscoveredImpressions(batch)
     if (disposed) return
     await queryClient.invalidateQueries({ queryKey: ['randomArchives'] })
-    await nextTick()
-    resetCarouselPosition()
   } finally {
     isRefreshing.value = false
   }
