@@ -1876,6 +1876,48 @@ fn task_execution_uses_its_selected_profile_and_safe_overrides() {
 }
 
 #[test]
+fn tag_localization_includes_configured_guidance_without_changing_output_contract() {
+    let mut settings = AISettings::default();
+    let base = "Translate labels using the required JSON schema.";
+    settings
+        .features
+        .tag_localization
+        .execution
+        .additional_instructions = "  Preserve punctuation and official names.  ".to_string();
+    let before = serde_json::to_value(&settings).unwrap();
+
+    assert_eq!(
+        task_system_prompt(&settings, AIWorkflowTask::TagLocalization, base),
+        format!(
+            "{base}\n\nAdditional administrator guidance: Preserve punctuation and official names.\nKeep the required JSON output, application-owned schema, and input-data boundary unchanged."
+        )
+    );
+    assert_eq!(serde_json::to_value(&settings).unwrap(), before);
+    assert_eq!(
+        task_system_prompt(&settings, AIWorkflowTask::TitleLocalization, base),
+        base,
+        "tag-localization guidance must not leak into other workflows"
+    );
+}
+
+#[test]
+fn tag_localization_without_guidance_preserves_the_base_prompt_exactly() {
+    let mut settings = AISettings::default();
+    let base = "Translate labels using the required JSON schema.\n";
+    for instructions in ["", " \n\t "] {
+        settings
+            .features
+            .tag_localization
+            .execution
+            .additional_instructions = instructions.to_string();
+        assert_eq!(
+            task_system_prompt(&settings, AIWorkflowTask::TagLocalization, base),
+            base
+        );
+    }
+}
+
+#[test]
 fn task_execution_inherits_the_model_thinking_policy_by_default() {
     let mut settings = AISettings::default();
     settings.connection.provider = "ollama".to_string();

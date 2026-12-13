@@ -550,9 +550,6 @@ pub fn settings_for_task_execution(settings: &AISettings, task: AIWorkflowTask) 
 }
 
 pub fn task_system_prompt(settings: &AISettings, task: AIWorkflowTask, base: &str) -> String {
-    if task == AIWorkflowTask::TagLocalization {
-        return base.to_string();
-    }
     let instructions = task_execution_settings(settings, task)
         .additional_instructions
         .trim();
