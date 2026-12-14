@@ -1205,42 +1205,61 @@ async fn recent_exposure_uses_audited_card_positions() {
             .await
             .expect("create exposure test table");
     }
-    sqlx::query("INSERT INTO random_recommendation_sessions (id,user_id,created_at) VALUES ('newest','user-a',datetime('now')),('older','user-a',datetime('now','-5 minutes')),('foreign','user-b',datetime('now'))")
-        .execute(&pool)
-        .await
-        .expect("insert exposure sessions");
-    for (archive_id, position) in [("leading", 0_i64), ("trailing", 9_i64)] {
+    for rank in 0..16 {
+        let session_id = format!("recent-{:02}", rank + 1);
         sqlx::query(
-            "INSERT INTO random_recommendation_items (session_id,user_id,archive_id,position) VALUES ('newest','user-a',?,?),('older','user-a',?,?)",
+            "INSERT INTO random_recommendation_sessions (id,user_id,created_at)
+             VALUES (?, 'user-a', datetime('now', ?))",
         )
-        .bind(archive_id)
-        .bind(position)
-        .bind(archive_id)
-        .bind(position)
+        .bind(&session_id)
+        .bind(format!("-{} minutes", rank))
         .execute(&pool)
         .await
-        .expect("insert exposure items");
+        .expect("insert recent exposure session");
+        sqlx::query(
+            "INSERT INTO random_recommendation_items (session_id,user_id,archive_id,position)
+             VALUES (?, 'user-a', 'leading', 0)",
+        )
+        .bind(&session_id)
+        .execute(&pool)
+        .await
+        .expect("insert leading exposure item");
     }
     sqlx::query(
-        "INSERT INTO random_recommendation_items (session_id,user_id,archive_id,position) VALUES ('foreign','user-b','other-user-item',0),('newest','user-b','other-user-item',0)",
+        "INSERT INTO random_recommendation_sessions (id,user_id,created_at) VALUES
+         ('outside-age','user-a',datetime('now','-3 hours')),
+         ('foreign','user-b',datetime('now'))",
     )
     .execute(&pool)
     .await
-    .expect("insert foreign exposure items");
+    .expect("insert out-of-window sessions");
     sqlx::query(
-        "INSERT INTO random_recommendation_items (session_id,user_id,archive_id,position,opened_at) VALUES ('newest','user-a','opened-item',1,datetime('now'))",
+        "INSERT INTO random_recommendation_items (session_id,user_id,archive_id,position) VALUES
+         ('recent-05','user-a','batch-05',0),
+         ('recent-15','user-a','batch-15',0),
+         ('recent-16','user-a','batch-16',0),
+         ('outside-age','user-a','outside-age-item',0),
+         ('foreign','user-b','other-user-item',0),
+         ('recent-01','user-b','cross-user-item',0),
+         ('recent-01','user-a','unseen-item',6)",
+    )
+    .execute(&pool)
+    .await
+    .expect("insert boundary and isolated exposure items");
+    sqlx::query(
+        "INSERT INTO random_recommendation_items (session_id,user_id,archive_id,position,opened_at) VALUES ('recent-01','user-a','opened-item',1,datetime('now'))",
     )
     .execute(&pool)
     .await
     .expect("insert opened exposure item");
     sqlx::query(
-        "INSERT INTO random_recommendation_items (session_id,user_id,archive_id,position,effective_read_at) VALUES ('newest','user-a','finished-item',2,datetime('now'))",
+        "INSERT INTO random_recommendation_items (session_id,user_id,archive_id,position,effective_read_at) VALUES ('recent-01','user-a','finished-item',2,datetime('now'))",
     )
     .execute(&pool)
     .await
     .expect("insert finished exposure item");
     sqlx::query(
-        "INSERT INTO random_recommendation_items (session_id,user_id,archive_id,position,visible_at) VALUES ('newest','user-a','scrolled-item',5,datetime('now')),('newest','user-a','unseen-item',6,NULL)",
+        "INSERT INTO random_recommendation_items (session_id,user_id,archive_id,position,visible_at) VALUES ('recent-05','user-a','scrolled-item',5,datetime('now')),('recent-05','user-a','unseen-scrolled-item',6,NULL)",
     )
     .execute(&pool)
     .await
@@ -1250,14 +1269,20 @@ async fn recent_exposure_uses_audited_card_positions() {
         .load_recent_exposure_strengths("user-a")
         .await
         .expect("load recent exposure");
-    assert_eq!(strengths.len(), 4);
-    // Leading card in both sessions: 1.0 (newest) + 0.5 (older) of accumulated exposure.
-    assert_eq!(strengths.get("leading"), Some(&1.5));
+    assert_eq!(strengths.len(), 6);
+    // The newest 15 batches count, with the existing per-batch recency weights intact.
+    let expected_leading_strength = (0..15).map(|rank| 0.5_f64.powi(rank)).sum::<f64>();
+    assert_eq!(strengths.get("leading"), Some(&expected_leading_strength));
+    assert_eq!(strengths.get("batch-05"), Some(&0.5_f64.powi(4)));
+    assert_eq!(strengths.get("batch-15"), Some(&0.5_f64.powi(14)));
+    assert!(!strengths.contains_key("batch-16"));
+    assert!(!strengths.contains_key("outside-age-item"));
     // Cards past the first screen only count after the carousel reported them as visible.
-    assert!(!strengths.contains_key("trailing"));
-    assert_eq!(strengths.get("scrolled-item"), Some(&1.0));
     assert!(!strengths.contains_key("unseen-item"));
+    assert!(!strengths.contains_key("unseen-scrolled-item"));
+    assert_eq!(strengths.get("scrolled-item"), Some(&0.5_f64.powi(4)));
     assert!(!strengths.contains_key("other-user-item"));
+    assert!(!strengths.contains_key("cross-user-item"));
     // A refresh is meant to surface a different archive, so opening (and not finishing) or
     // finishing a served card must not exempt it from the recent-exposure draw.
     assert_eq!(strengths.get("opened-item"), Some(&1.0));

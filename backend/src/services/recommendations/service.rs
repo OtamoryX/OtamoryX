@@ -34,9 +34,9 @@ const MAX_CANDIDATE_LIMIT: u64 = 1_000;
 
 // A refresh is expected to surface content the user has not just seen. Audited sessions already
 // record every served archive with its card position, so the draw downweights recent exposures
-// instead of adding a parallel impression pipeline. The window is intentionally short: it only
-// removes the last batches from the draw, it does not forbid an archive from returning later.
-const RECENT_EXPOSURE_SESSION_WINDOW: usize = 3;
+// instead of adding a parallel impression pipeline. Exposure only shifts the sampling weight; it
+// does not forbid an archive from returning later.
+const RECENT_EXPOSURE_SESSION_WINDOW: usize = 15;
 const RECENT_EXPOSURE_AGE_HOURS: i64 = 2;
 // The first screen is assumed seen even before the client reports impressions. Three is the
 // smallest carousel layout (mobile); wider layouts report their additional visible cards through
