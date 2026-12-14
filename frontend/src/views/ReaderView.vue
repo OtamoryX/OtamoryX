@@ -975,6 +975,17 @@ const refreshClearedPersonalNew = (page: number, id: string) => {
   void invalidatePersonalState(queryClient);
 };
 
+type ProgressMutationVariables = {
+  archiveId: string;
+  currentPage: number;
+  expectedVersion: number;
+  readerSessionId?: string | null;
+  recommendationSessionId?: string | null;
+  navigationRevision: number;
+};
+
+let progressNavigationRevision = 0;
+
 // 更新进度的mutation
 const updateProgressMutation = useMutation({
   mutationFn: ({
@@ -983,13 +994,7 @@ const updateProgressMutation = useMutation({
     expectedVersion,
     readerSessionId,
     recommendationSessionId,
-  }: {
-    archiveId: string;
-    currentPage: number;
-    expectedVersion: number;
-    readerSessionId?: string | null;
-    recommendationSessionId?: string | null;
-  }) => {
+  }: ProgressMutationVariables) => {
     if (!readerAccountIsCurrent()) return Promise.reject(new Error('Reader account changed'));
     return updateProgress(archiveId, { currentPage, expectedVersion, readerSessionId: readerSessionId || undefined, recommendationSessionId: recommendationSessionId || undefined });
   },
@@ -1001,29 +1006,73 @@ const updateProgressMutation = useMutation({
     // 刷新漫画信息（后端可能自动移除了"new"标签）
     queryClient.invalidateQueries({ queryKey: ["archive", variables.archiveId] });
   },
-  onError: (error, variables) => {
+  onError: async (error, variables) => {
     if (!readerAccountIsCurrent()) return;
     console.error("Failed to update progress:", error);
     const status = (error as { response?: { status?: number } }).response?.status;
     if (status === 409) {
-      void getProgress(variables.archiveId).then((latest) => {
+      try {
+        const latest = await getProgress(variables.archiveId);
         if (!readerAccountIsCurrent()) return;
         queryClient.setQueryData(["progress", variables.archiveId], latest);
-        if (variables.archiveId === archiveId.value) {
+        if (
+          !readerDisposed &&
+          variables.archiveId === archiveId.value &&
+          variables.readerSessionId === readerSessionKey.value &&
+          variables.navigationRevision === progressNavigationRevision
+        ) {
           currentPage.value = latest.currentPage > 0 ? latest.currentPage : 1;
           progressConflictNotice.value = "已同步其他设备的最新进度";
           window.setTimeout(() => {
             progressConflictNotice.value = null;
           }, 2500);
         }
-      }).catch((refreshError) => {
+      } catch (refreshError) {
         console.error("Failed to refresh conflicted progress:", refreshError);
-      });
+      }
     }
   },
 });
 
 const progressConflictNotice = ref<string | null>(null);
+
+let queuedProgressMutation: {
+  variables: ProgressMutationVariables;
+  resolve: (saved: boolean) => void;
+}[] = [];
+let isDrainingProgressMutations = false;
+
+const drainProgressMutations = async () => {
+  if (isDrainingProgressMutations) return;
+  isDrainingProgressMutations = true;
+  while (queuedProgressMutation.length > 0) {
+    const currentQueue = queuedProgressMutation;
+    queuedProgressMutation = [];
+    const latestMutation = currentQueue[currentQueue.length - 1]!.variables;
+    let saved = false;
+    if (readerAccountIsCurrent()) {
+      const latest = queryClient.getQueryData<ReadingProgress>(["progress", latestMutation.archiveId]);
+      try {
+        await updateProgressMutation.mutateAsync({
+          ...latestMutation,
+          expectedVersion: latest?.version ?? latestMutation.expectedVersion,
+        });
+        saved = true;
+      } catch {
+        saved = false;
+      }
+    }
+    currentQueue.forEach((queued) => queued.resolve(saved));
+  }
+  isDrainingProgressMutations = false;
+};
+
+const queueProgressMutation = (variables: ProgressMutationVariables) => {
+  return new Promise<boolean>((resolve) => {
+    queuedProgressMutation.push({ variables, resolve });
+    void drainProgressMutations();
+  });
+};
 
 const expectedProgressVersion = () =>
   progressData.value?.archiveId === archiveId.value ? progressData.value.version : 0;
@@ -1459,6 +1508,8 @@ const emitBehaviorEvent = (eventType: string, payload: Record<string, unknown> =
 // 保存阅读进度（带防抖）
 const saveProgress = () => {
   if (!archiveId.value || currentPage.value <= 0 || readerSessionStartPage.value === null) return;
+  progressNavigationRevision += 1;
+  const navigationRevision = progressNavigationRevision;
 
   // 记录待保存的页码
   pendingProgressPage.value = currentPage.value;
@@ -1473,12 +1524,13 @@ const saveProgress = () => {
     const pageToSave = pendingProgressPage.value;
     if (pageToSave && archiveId.value) {
       console.log(`Saving progress: page ${pageToSave}`);
-      updateProgressMutation.mutate({
+      void queueProgressMutation({
         archiveId: archiveId.value,
         currentPage: pageToSave,
         expectedVersion: expectedProgressVersion(),
         readerSessionId: readerSessionKey.value,
         recommendationSessionId: recommendationSessionId.value,
+        navigationRevision,
       });
     }
     saveProgressTimer.value = null;
@@ -1503,19 +1555,19 @@ const flushProgressBeforeLeave = async () => {
   const flushingArchiveId = archiveId.value;
   const sessionId = readerSessionKey.value;
   const request = {
+    archiveId: flushingArchiveId,
     currentPage: finalPage,
     expectedVersion: expectedProgressVersion(),
     readerSessionId: sessionId || undefined,
     recommendationSessionId: recommendationSessionId.value || undefined,
+    navigationRevision: progressNavigationRevision,
   };
 
   leaveProgressFlushPromise = (async () => {
     try {
-      const progress = await updateProgress(flushingArchiveId, request);
+      const saved = await queueProgressMutation(request);
+      if (!saved) return;
       if (!readerAccountIsCurrent()) return;
-      refreshClearedPersonalNew(progress.currentPage, flushingArchiveId);
-      queryClient.setQueryData(["progress", flushingArchiveId], progress);
-      queryClient.invalidateQueries({ queryKey: ["reading-history"] });
       if (sessionId === readerSessionKey.value) leaveProgressFlushed.value = true;
       queryClient.invalidateQueries({ queryKey: ["progress", flushingArchiveId] });
       queryClient.invalidateQueries({ queryKey: ["archive", flushingArchiveId] });
@@ -2236,6 +2288,24 @@ const handleImageError = () => {
 
 // 键盘事件处理
 const handleKeydown = (event: KeyboardEvent) => {
+  if (
+    event.key !== "Escape" &&
+    (showInfoPanel.value || showSettings.value || showMobileReaderActions.value)
+  ) {
+    return;
+  }
+  const target = event.target;
+  if (
+    event.key !== "Escape" &&
+    target instanceof HTMLElement &&
+    (target.isContentEditable ||
+      target.closest(
+        "input, textarea, select, button, a[href], [role='button'], [role='slider'], [contenteditable='true']",
+      ))
+  ) {
+    return;
+  }
+
   switch (event.key) {
     case "ArrowLeft":
       prevPage();
@@ -2456,12 +2526,13 @@ const handleVisibilityChange = () => {
 
   const finalPage = pendingProgressPage.value || currentPage.value;
   if (archiveId.value && finalPage > 0) {
-    updateProgressMutation.mutate({
+    void queueProgressMutation({
       archiveId: archiveId.value,
       currentPage: finalPage,
       expectedVersion: expectedProgressVersion(),
       readerSessionId: readerSessionKey.value,
       recommendationSessionId: recommendationSessionId.value,
+      navigationRevision: progressNavigationRevision,
     });
     pendingProgressPage.value = null;
   }
@@ -2493,12 +2564,13 @@ onUnmounted(() => {
   if (readerAccountIsCurrent() && !leaveProgressFlushed.value && readerSessionStartPage.value !== null && archiveId.value && currentPage.value > 0) {
     const finalPage = pendingProgressPage.value || currentPage.value;
     console.log(`Saving final progress on unmount: page ${finalPage}`);
-    updateProgressMutation.mutate({
+    void queueProgressMutation({
       archiveId: archiveId.value,
       currentPage: finalPage,
       expectedVersion: expectedProgressVersion(),
       readerSessionId: readerSessionKey.value,
       recommendationSessionId: recommendationSessionId.value,
+      navigationRevision: progressNavigationRevision,
     });
   }
 
