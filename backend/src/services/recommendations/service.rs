@@ -1235,7 +1235,40 @@ impl RandomService {
                 }
             }
         };
-        if !learned_rules.is_empty() || !observing_candidates.is_empty() {
+        // Conditions, evidence and lifts depend on this user's snapshot, not on the archive.
+        // Prepare them once per draw, preserving row order for the per-match multiplier clamp.
+        let learned_rules = learned_rules
+            .iter()
+            .filter_map(|rule| {
+                if !tag_seeds::evidence_is_current(Some(rule.get("evidence_json")), &like_snapshot)
+                {
+                    return None;
+                }
+                let condition = serde_json::from_str::<Value>(rule.get("conditions_json")).ok()?;
+                let probability: f64 = rule.get("direction_probability");
+                let lift: f64 = rule.get("lift");
+                let preference_weight: f64 = rule.get("preference_weight");
+                let score =
+                    probability * (0.5 + lift.abs().min(1.0)) * preference_weight.clamp(0.5, 2.0);
+                match rule.get::<&str, _>("action") {
+                    "keep" => Some((condition, score)),
+                    "downrank" => Some((condition, -score)),
+                    _ => None,
+                }
+            })
+            .collect::<Vec<_>>();
+        let observing_lifts = observing_candidates
+            .iter()
+            .filter_map(|candidate| {
+                let namespaces = metadata_namespaces.as_ref()?;
+                let condition =
+                    serde_json::from_str::<Value>(candidate.get("conditions_json")).ok()?;
+                let lift =
+                    current_observing_soft_lift(candidate, &condition, namespaces, &like_snapshot)?;
+                Some((condition, lift))
+            })
+            .collect::<Vec<_>>();
+        if !learned_rules.is_empty() || !observing_lifts.is_empty() {
             let profile_query = format!(
                 "SELECT archive_id, profile_json FROM archive_content_profiles
                  WHERE archive_id IN ({placeholders})
@@ -1259,59 +1292,18 @@ impl RandomService {
                         row.get::<String, _>("profile_json").as_str(),
                     );
                     let Ok(profile) = profile else { continue };
-                    for learned_rule in &learned_rules {
-                        if !tag_seeds::evidence_is_current(
-                            Some(learned_rule.get::<String, _>("evidence_json").as_str()),
-                            &like_snapshot,
-                        ) {
-                            continue;
-                        }
-                        let condition: Value = match serde_json::from_str(
-                            learned_rule.get::<String, _>("conditions_json").as_str(),
-                        ) {
-                            Ok(condition) => condition,
-                            Err(_) => continue,
-                        };
-                        if !profile_condition_matches(&condition, &profile) {
-                            continue;
-                        }
-                        let probability: f64 = learned_rule.get("direction_probability");
-                        let lift: f64 = learned_rule.get("lift");
-                        let preference_weight: f64 = learned_rule.get("preference_weight");
-                        let rule_score = probability
-                            * (0.5 + lift.abs().min(1.0))
-                            * preference_weight.clamp(0.5, 2.0);
-                        if let Some(score) = scores.get_mut(&archive_id) {
-                            match learned_rule.get::<String, _>("action").as_str() {
-                                "keep" => score.signed_score += rule_score,
-                                "downrank" => score.signed_score -= rule_score,
-                                _ => {}
-                            }
+                    let Some(score) = scores.get_mut(&archive_id) else {
+                        continue;
+                    };
+                    for (condition, signed_score) in &learned_rules {
+                        if profile_condition_matches(condition, &profile) {
+                            score.signed_score += signed_score;
                         }
                     }
-                    if let Some(metadata_namespaces) = metadata_namespaces.as_ref() {
-                        for candidate in &observing_candidates {
-                            let condition: Value = match serde_json::from_str(
-                                candidate.get::<String, _>("conditions_json").as_str(),
-                            ) {
-                                Ok(condition) => condition,
-                                Err(_) => continue,
-                            };
-                            if !profile_condition_matches(&condition, &profile) {
-                                continue;
-                            }
-                            let Some(soft_lift) = current_observing_soft_lift(
-                                candidate,
-                                &condition,
-                                metadata_namespaces,
-                                &like_snapshot,
-                            ) else {
-                                continue;
-                            };
-                            if let Some(score) = scores.get_mut(&archive_id) {
-                                score.soft_multiplier =
-                                    (score.soft_multiplier * (1.0 + soft_lift)).clamp(0.25, 4.0);
-                            }
+                    for (condition, soft_lift) in &observing_lifts {
+                        if profile_condition_matches(condition, &profile) {
+                            score.soft_multiplier =
+                                (score.soft_multiplier * (1.0 + soft_lift)).clamp(0.25, 4.0);
                         }
                     }
                 }
