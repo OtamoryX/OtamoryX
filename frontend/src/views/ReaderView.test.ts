@@ -206,6 +206,45 @@ describe("reader session start and exit collection", () => {
     expect(events("exit")[0]?.metadata).toMatchObject({ startPage: 2, endPage: 18 });
   });
 
+  it("keeps the latest page when a stale progress conflict arrives during fast paging", async () => {
+    const router = await openReader();
+    const latestProgress = deferred<ReadingProgress>();
+    vi.mocked(getProgress).mockImplementation(() => latestProgress.promise);
+    vi.mocked(updateProgress).mockRejectedValueOnce(
+      Object.assign(new Error("Progress version conflict"), { response: { status: 409 } }),
+    );
+
+    await turnTo(18);
+    await vi.advanceTimersByTimeAsync(500);
+    expect(updateProgress).toHaveBeenCalledTimes(1);
+
+    await turnTo(25);
+    await vi.advanceTimersByTimeAsync(500);
+    expect(updateProgress).toHaveBeenCalledTimes(1);
+
+    latestProgress.resolve(progress("a", 12, 3));
+    await flushPromises();
+
+    expect(displayedPage()).toBe(25);
+    expect(wrapper!.text()).not.toContain("已同步其他设备的最新进度");
+    expect(updateProgress).toHaveBeenCalledTimes(2);
+    expect(updateProgress).toHaveBeenLastCalledWith("a", expect.objectContaining({ currentPage: 25, expectedVersion: 3 }));
+
+    await router.push("/library");
+    await flushPromises();
+  });
+
+  it("keeps arrow shortcuts available to focused reader controls", async () => {
+    await openReader();
+    await turnTo(18);
+    const slider = pageInput().element;
+    slider.focus();
+    slider.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
+    await flushPromises();
+
+    expect(displayedPage()).toBe(18);
+  });
+
   it("starts a new session from the saved position when reopening the same book", async () => {
     const router = await openReader();
     await turnTo(18);

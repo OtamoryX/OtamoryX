@@ -154,9 +154,7 @@ impl ArchiveExtractor {
         match extension.as_str() {
             "cbz" | "zip" => Self::extract_single_file_zip(path, index),
             "cb7" | "7z" => Self::extract_single_file_7z(path, index),
-            "cbr" | "rar" => Err(anyhow::anyhow!(
-                "RAR format temporarily disabled due to API incompatibility"
-            )),
+            "cbr" | "rar" => Self::extract_single_file_rar(path, index),
             "cbt" | "tar" => Err(anyhow::anyhow!("TAR format not yet implemented")),
             "pdf" => Err(anyhow::anyhow!("PDF format not yet implemented")),
             _ => Err(anyhow::anyhow!("Unsupported archive format: {}", extension)),
@@ -174,9 +172,7 @@ impl ArchiveExtractor {
         match extension.as_str() {
             "cbz" | "zip" => Self::get_page_count_zip(path),
             "cb7" | "7z" => Self::get_page_count_7z(path),
-            "cbr" | "rar" => Err(anyhow::anyhow!(
-                "RAR format temporarily disabled due to API incompatibility"
-            )),
+            "cbr" | "rar" => Self::get_page_count_rar(path),
             _ => Err(anyhow::anyhow!("Unsupported archive format: {}", extension)),
         }
     }
@@ -384,6 +380,125 @@ impl ArchiveExtractor {
         Ok((names.len(), names))
     }
 
+    /// Get page count for RAR/CBR without reading file contents.
+    fn get_page_count_rar(path: &Path) -> Result<(usize, Vec<String>)> {
+        use unrar::Archive;
+
+        let archive = Archive::new(path).open_for_listing().with_context(|| {
+            format!(
+                "Failed to open RAR archive {} for listing (archive may be encrypted or corrupted)",
+                path.display()
+            )
+        })?;
+        let mut names = Vec::new();
+        for result in archive {
+            let entry =
+                result.with_context(|| format!("Failed to list RAR archive {}", path.display()))?;
+            if entry.is_file() {
+                let name = entry.filename.to_string_lossy().into_owned();
+                if is_image_file(&name) {
+                    if entry.is_encrypted() {
+                        return Err(anyhow::anyhow!(
+                            "Encrypted RAR archive entries are not supported: {name}"
+                        ));
+                    }
+                    names.push(name);
+                }
+            }
+        }
+        names.sort_by(|a, b| natord::compare(a, b));
+        Ok((names.len(), names))
+    }
+
+    /// Extract one image from a RAR/CBR archive by its sorted image index.
+    fn extract_single_file_rar(path: &Path, index: usize) -> Result<ExtractedFile> {
+        use unrar::Archive;
+
+        let archive = Archive::new(path).open_for_listing().with_context(|| {
+            format!(
+                "Failed to open RAR archive {} for listing (archive may be encrypted or corrupted)",
+                path.display()
+            )
+        })?;
+        let mut image_entries = Vec::new();
+        for result in archive {
+            let entry =
+                result.with_context(|| format!("Failed to list RAR archive {}", path.display()))?;
+            if entry.is_file() {
+                let name = entry.filename.to_string_lossy().into_owned();
+                if is_image_file(&name) {
+                    if entry.is_encrypted() {
+                        return Err(anyhow::anyhow!(
+                            "Encrypted RAR archive entries are not supported: {name}"
+                        ));
+                    }
+                    image_entries.push(name);
+                }
+            }
+        }
+        image_entries.sort_by(|a, b| natord::compare(a, b));
+        let name = image_entries.get(index).cloned().ok_or_else(|| {
+            anyhow::anyhow!(
+                "Page index {} out of range (total: {})",
+                index,
+                image_entries.len()
+            )
+        })?;
+        let occurrence = image_entries[..index]
+            .iter()
+            .filter(|candidate| **candidate == name)
+            .count();
+
+        let mut archive = Archive::new(path)
+            .open_for_processing()
+            .with_context(|| format!("Failed to open RAR archive {} for extraction (archive may be encrypted or corrupted)", path.display()))?;
+        let mut matching_occurrence = 0;
+        while let Some(header) = archive
+            .read_header()
+            .with_context(|| format!("Failed to read RAR archive {}", path.display()))?
+        {
+            let entry_name = header.entry().filename.to_string_lossy().into_owned();
+            if header.entry().is_file() && is_image_file(&entry_name) && entry_name == name {
+                if header.entry().is_encrypted() {
+                    return Err(anyhow::anyhow!(
+                        "Encrypted RAR archive entries are not supported: {entry_name}"
+                    ));
+                }
+                if matching_occurrence == occurrence {
+                    let size = header.entry().unpacked_size;
+                    if size > MAX_SINGLE_FILE_SIZE {
+                        return Err(anyhow::anyhow!(
+                            "File too large: {} bytes (limit: {} bytes)",
+                            size,
+                            MAX_SINGLE_FILE_SIZE
+                        ));
+                    }
+                    let (data, _archive) = header.read().with_context(|| {
+                        format!(
+                            "Failed to extract RAR entry {entry_name} from {}",
+                            path.display()
+                        )
+                    })?;
+                    return Ok(ExtractedFile {
+                        name: entry_name,
+                        size: data.len(),
+                        data,
+                    });
+                }
+                matching_occurrence += 1;
+            }
+            archive = header.skip().with_context(|| {
+                format!(
+                    "Failed to skip RAR entry {entry_name} in {}",
+                    path.display()
+                )
+            })?;
+        }
+        Err(anyhow::anyhow!(
+            "RAR entry '{name}' not found during extraction"
+        ))
+    }
+
     // -----------------------------------------------------------------------
     // Full extraction (private format-specific methods)
     // -----------------------------------------------------------------------
@@ -414,11 +529,54 @@ impl ArchiveExtractor {
         Ok(files)
     }
 
-    fn extract_rar<P: AsRef<Path>>(&self, _path: P) -> Result<Vec<ExtractedFile>> {
-        // Temporarily disable RAR support until we can fix the API usage
-        Err(anyhow::anyhow!(
-            "RAR format temporarily disabled due to API incompatibility"
-        ))
+    fn extract_rar<P: AsRef<Path>>(&self, path: P) -> Result<Vec<ExtractedFile>> {
+        use unrar::Archive;
+
+        let path = path.as_ref();
+        let mut archive = Archive::new(path).open_for_processing().with_context(|| {
+            format!(
+                "Failed to open RAR archive {} for extraction",
+                path.display()
+            )
+        })?;
+        let mut files = Vec::new();
+
+        while let Some(header) = archive
+            .read_header()
+            .with_context(|| format!("Failed to read RAR archive {}", path.display()))?
+        {
+            let name = header.entry().filename.to_string_lossy().into_owned();
+            if !header.entry().is_file() || !is_image_file(&name) {
+                archive = header
+                    .skip()
+                    .with_context(|| format!("Failed to skip RAR entry {name}"))?;
+                continue;
+            }
+            if header.entry().is_encrypted() {
+                return Err(anyhow::anyhow!(
+                    "Encrypted RAR archive entries are not supported: {name}"
+                ));
+            }
+            let size = header.entry().unpacked_size;
+            if size > MAX_SINGLE_FILE_SIZE {
+                return Err(anyhow::anyhow!(
+                    "File too large: {} bytes (limit: {} bytes)",
+                    size,
+                    MAX_SINGLE_FILE_SIZE
+                ));
+            }
+            let (data, rest) = header.read().with_context(|| {
+                format!("Failed to extract RAR entry {name} from {}", path.display())
+            })?;
+            files.push(ExtractedFile {
+                name,
+                size: data.len(),
+                data,
+            });
+            archive = rest;
+        }
+        debug!("Extracted {} image files from RAR archive", files.len());
+        Ok(files)
     }
 
     fn extract_7z<P: AsRef<Path>>(&self, path: P) -> Result<Vec<ExtractedFile>> {
