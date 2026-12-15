@@ -1,6 +1,7 @@
 use super::is_trash_path;
 use crate::models::ScanSettings;
 use crate::services::archive::{ArchiveCacheService, ArchiveProcessingService, ArchiveService};
+use crate::services::recommendations::tag_cooccurrence::notify_tag_cooccurrence_rebuild;
 use anyhow::{Context, Result};
 use notify::{Config, Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 use sqlx::{Pool, Sqlite};
@@ -489,6 +490,7 @@ impl FileMonitorService {
             for archive_id in archive_ids {
                 archive_cache.clear_archive_cache(&archive_id).await;
             }
+            notify_tag_cooccurrence_rebuild();
         }
 
         Ok(())
@@ -512,5 +514,272 @@ impl FileMonitorService {
     /// 获取当前设置
     pub async fn get_settings(&self) -> ScanSettings {
         self.settings.read().await.clone()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::services::recommendations::tag_cooccurrence::{
+        load_tag_cooccurrence_neighbors, spawn_tag_cooccurrence_worker,
+    };
+    use sqlx::sqlite::SqlitePoolOptions;
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    async fn test_pool() -> Pool<Sqlite> {
+        let pool = SqlitePoolOptions::new()
+            .max_connections(5)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        crate::database::run_sqlite_migrations(&pool).await.unwrap();
+        pool
+    }
+
+    async fn seed_shared_tags(pool: &Pool<Sqlite>) {
+        sqlx::query(
+            "INSERT INTO tags (id, name, namespace) VALUES
+             ('monitor-tag-a', 'Monitor A', 'general'),
+             ('monitor-tag-b', 'Monitor B', 'general')",
+        )
+        .execute(pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO archives (id, title, path, file_hash, file_size, page_count) VALUES
+             ('monitor-archive-1', 'Monitor one', '/synthetic/monitor-one.cbz', 'monitor-hash-1', 1, 1),
+             ('monitor-archive-2', 'Monitor two', '/synthetic/monitor-two.cbz', 'monitor-hash-2', 1, 1)",
+        )
+        .execute(pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO archive_tags (archive_id, tag_id) VALUES
+             ('monitor-archive-1', 'monitor-tag-a'),
+             ('monitor-archive-1', 'monitor-tag-b'),
+             ('monitor-archive-2', 'monitor-tag-a'),
+             ('monitor-archive-2', 'monitor-tag-b')",
+        )
+        .execute(pool)
+        .await
+        .unwrap();
+    }
+
+    async fn relation_scan_request_generation(pool: &Pool<Sqlite>) -> i64 {
+        let stored: Option<String> = sqlx::query_scalar(
+            "SELECT value FROM settings WHERE key = 'tag_relation_scan_checkpoint'",
+        )
+        .fetch_optional(pool)
+        .await
+        .unwrap();
+        stored
+            .and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok())
+            .and_then(|value| value.get("requestedGeneration")?.as_i64())
+            .unwrap_or_default()
+    }
+
+    async fn wait_for_graph_to_converge(pool: &Pool<Sqlite>, previous_generation: i64) {
+        tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                let state: (i64, i64) = sqlx::query_as(
+                    "SELECT source_revision, built_revision
+                     FROM tag_cooccurrence_state WHERE id = 1",
+                )
+                .fetch_one(pool)
+                .await
+                .unwrap();
+                let neighbors =
+                    load_tag_cooccurrence_neighbors(pool, &["monitor-tag-a".to_string()], 10)
+                        .await
+                        .unwrap();
+                let generation = relation_scan_request_generation(pool).await;
+                if state.0 == state.1 && neighbors.is_empty() && generation > previous_generation {
+                    return;
+                }
+                tokio::time::sleep(Duration::from_millis(25)).await;
+            }
+        })
+        .await
+        .expect("co-occurrence worker should converge after a monitored deletion");
+    }
+
+    async fn wait_for_graph_to_be_clean(pool: &Pool<Sqlite>) {
+        tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                let state: (i64, i64) = sqlx::query_as(
+                    "SELECT source_revision, built_revision
+                     FROM tag_cooccurrence_state WHERE id = 1",
+                )
+                .fetch_one(pool)
+                .await
+                .unwrap();
+                let neighbors =
+                    load_tag_cooccurrence_neighbors(pool, &["monitor-tag-a".to_string()], 10)
+                        .await
+                        .unwrap();
+                if state.0 == state.1 && neighbors.len() == 1 {
+                    return;
+                }
+                tokio::time::sleep(Duration::from_millis(25)).await;
+            }
+        })
+        .await
+        .expect("startup graph worker should finish its initial rebuild");
+    }
+
+    #[tokio::test]
+    async fn monitored_archive_deletion_notifies_worker_and_clean_startup_skips() {
+        // The worker uses process-wide signals. Run this scenario in its own process so other
+        // tests cannot consume its notifications or accidentally make the regression pass.
+        const PROBE: &str = "VUNORI_TEST_MONITOR_DELETION_PROBE";
+        if std::env::var_os(PROBE).is_none() {
+            let output = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "infrastructure::filesystem::monitor::tests::monitored_archive_deletion_notifies_worker_and_clean_startup_skips",
+                    "--nocapture",
+                ])
+                .env(PROBE, "1")
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success()
+                    && String::from_utf8_lossy(&output.stdout).contains("1 passed"),
+                "{}\n{}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            );
+            return;
+        }
+        let pool = test_pool().await;
+        seed_shared_tags(&pool).await;
+
+        assert_eq!(
+            crate::services::recommendations::cooccurrence_rebuild::refresh_tag_cooccurrence_edges(
+                &pool
+            )
+            .await
+            .unwrap(),
+            Some(1)
+        );
+        assert_eq!(
+            crate::services::recommendations::cooccurrence_rebuild::refresh_tag_cooccurrence_edges(
+                &pool
+            )
+            .await
+            .unwrap(),
+            None,
+            "an unchanged source must not rebuild the graph"
+        );
+        assert_eq!(
+            load_tag_cooccurrence_neighbors(&pool, &["monitor-tag-a".to_string()], 10)
+                .await
+                .unwrap()
+                .len(),
+            1
+        );
+
+        let mut cache_config = crate::services::archive::ArchiveCacheConfig::default();
+        cache_config.disk_cache_path = None;
+        let archive_cache = Arc::new(ArchiveCacheService::new(cache_config));
+        let monitor = FileMonitorService::new(pool.clone(), archive_cache);
+        let directory =
+            std::env::temp_dir().join(format!("vunori-monitor-deletion-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir(&directory).unwrap();
+        let path = directory.join("monitor-two.cbz");
+        std::fs::write(&path, b"safe synthetic archive placeholder").unwrap();
+        sqlx::query("UPDATE archives SET path = ? WHERE id = 'monitor-archive-2'")
+            .bind(path.to_string_lossy().as_ref())
+            .execute(&pool)
+            .await
+            .unwrap();
+        spawn_tag_cooccurrence_worker(pool.clone());
+        // A durable scan request proves startup has consumed the initial pending flag. The graph
+        // remains unchanged, so a later deletion needs its own notification to wake the worker.
+        tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                let checkpoint: Option<String> = sqlx::query_scalar(
+                    "SELECT value FROM settings WHERE key = 'tag_relation_scan_checkpoint'",
+                )
+                .fetch_optional(&pool)
+                .await
+                .unwrap();
+                if checkpoint.is_some() {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(25)).await;
+            }
+        })
+        .await
+        .unwrap();
+        wait_for_graph_to_be_clean(&pool).await;
+        // Make any otherwise invisible graph replacement observable, including same-second writes.
+        sqlx::query("UPDATE tag_cooccurrence_edges SET updated_at = 'unchanged-monitor-graph'")
+            .execute(&pool)
+            .await
+            .unwrap();
+        notify_tag_cooccurrence_rebuild();
+        tokio::time::sleep(Duration::from_millis(600)).await;
+        let updated_at: String =
+            sqlx::query_scalar("SELECT updated_at FROM tag_cooccurrence_edges")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(updated_at, "unchanged-monitor-graph");
+        let scan_generation_before_delete = relation_scan_request_generation(&pool).await;
+
+        monitor
+            .start_monitoring(
+                directory.to_str().unwrap(),
+                ScanSettings {
+                    realtime_monitoring: true,
+                    ..ScanSettings::default()
+                },
+            )
+            .await
+            .unwrap();
+        tokio::fs::remove_file(&path).await.unwrap();
+        wait_for_graph_to_converge(&pool, scan_generation_before_delete).await;
+        assert_eq!(
+            sqlx::query_scalar::<_, i64>(
+                "SELECT COUNT(*) FROM archives WHERE id = 'monitor-archive-2'"
+            )
+            .fetch_one(&pool)
+            .await
+            .unwrap(),
+            0,
+            "the real file monitor must remove the archive record"
+        );
+
+        assert!(
+            load_tag_cooccurrence_neighbors(&pool, &["monitor-tag-a".to_string()], 10)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(
+            crate::services::recommendations::cooccurrence_rebuild::refresh_tag_cooccurrence_edges(
+                &pool
+            )
+            .await
+            .unwrap(),
+            None,
+            "after worker publication, an unchanged source must remain clean"
+        );
+        let checkpoint = relation_scan_request_generation(&pool).await;
+        // Replayed remove events must not request work when no record was deleted.
+        FileMonitorService::remove_archive_by_path(&pool, &path, &monitor.archive_cache)
+            .await
+            .unwrap();
+        tokio::time::sleep(Duration::from_millis(600)).await;
+        assert_eq!(
+            relation_scan_request_generation(&pool).await,
+            checkpoint,
+            "a duplicate remove event must not schedule another reconciliation"
+        );
+        monitor.stop_monitoring().await.unwrap();
+        std::fs::remove_dir(directory).unwrap();
+        pool.close().await;
     }
 }
