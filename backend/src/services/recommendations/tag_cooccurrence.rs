@@ -14,6 +14,7 @@ use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 use tokio::sync::Notify;
 
+pub use super::cooccurrence_rebuild::rebuild_tag_cooccurrence_edges;
 use super::namespace_policy::{
     is_system_managed_theme_namespace, load_metadata_namespace_set,
     METADATA_NAMESPACE_POLICY_VERSION,
@@ -114,7 +115,9 @@ pub fn spawn_tag_cooccurrence_worker(pool: Pool<Sqlite>) {
                 }
             }
             if cooccurrence_rebuild_pending().swap(false, Ordering::AcqRel) {
-                if let Err(error) = rebuild_tag_cooccurrence_edges(&pool).await {
+                if let Err(error) =
+                    super::cooccurrence_rebuild::refresh_tag_cooccurrence_edges(&pool).await
+                {
                     cooccurrence_rebuild_pending().store(true, Ordering::Release);
                     tracing::warn!(%error, "failed to rebuild tag co-occurrence graph after tag change");
                     tokio::time::sleep(Duration::from_secs(5)).await;
@@ -617,89 +620,6 @@ pub struct TagCooccurrenceEdge {
 ///
 /// This is an explicit, deterministic maintenance entry point. It does not infer semantics and
 /// does not alter the source tag associations or any user preference data.
-pub async fn rebuild_tag_cooccurrence_edges(pool: &Pool<Sqlite>) -> Result<usize> {
-    let metadata_namespaces = load_metadata_namespace_set(pool).await?;
-    let rows = sqlx::query(
-        "SELECT at.archive_id, t.id, t.namespace
-         FROM archive_tags at
-         JOIN tags t ON t.id = at.tag_id
-         ORDER BY at.archive_id, t.id",
-    )
-    .fetch_all(pool)
-    .await?;
-
-    let mut tags_by_archive: HashMap<String, BTreeSet<String>> = HashMap::new();
-    for row in rows {
-        let namespace: String = row.get("namespace");
-        let normalized_namespace = namespace.trim().to_ascii_lowercase();
-        if is_system_managed_theme_namespace(&normalized_namespace)
-            || metadata_namespaces.contains(&normalized_namespace)
-        {
-            continue;
-        }
-        tags_by_archive
-            .entry(row.get("archive_id"))
-            .or_default()
-            .insert(row.get("id"));
-    }
-
-    let mut archive_counts: HashMap<String, i64> = HashMap::new();
-    let mut pair_counts: HashMap<(String, String), i64> = HashMap::new();
-    for tag_ids in tags_by_archive.values() {
-        let tag_ids = tag_ids.iter().cloned().collect::<Vec<_>>();
-        for tag_id in &tag_ids {
-            *archive_counts.entry(tag_id.clone()).or_default() += 1;
-        }
-        for (index, left) in tag_ids.iter().enumerate() {
-            for right in tag_ids.iter().skip(index + 1) {
-                pair_counts
-                    .entry((left.clone(), right.clone()))
-                    .and_modify(|count| *count += 1)
-                    .or_insert(1);
-            }
-        }
-    }
-
-    let mut transaction = pool.begin().await?;
-    sqlx::query("DELETE FROM tag_cooccurrence_edges WHERE relation_kind = ?")
-        .bind(TAG_COOCCURRENCE_RELATION_KIND)
-        .execute(&mut *transaction)
-        .await?;
-
-    let mut inserted = 0;
-    for ((tag_a_id, tag_b_id), coarchive_count) in pair_counts {
-        if coarchive_count < 2 {
-            continue;
-        }
-        let tag_a_archive_count = archive_counts.get(&tag_a_id).copied().unwrap_or_default();
-        let tag_b_archive_count = archive_counts.get(&tag_b_id).copied().unwrap_or_default();
-        let union_count = tag_a_archive_count + tag_b_archive_count - coarchive_count;
-        if union_count <= 0 {
-            continue;
-        }
-        let jaccard = coarchive_count as f64 / union_count as f64;
-        sqlx::query(
-            "INSERT INTO tag_cooccurrence_edges
-             (tag_a_id, tag_b_id, coarchive_count, tag_a_archive_count,
-              tag_b_archive_count, jaccard, relation_kind, algorithm_version, updated_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)",
-        )
-        .bind(&tag_a_id)
-        .bind(&tag_b_id)
-        .bind(coarchive_count)
-        .bind(tag_a_archive_count)
-        .bind(tag_b_archive_count)
-        .bind(jaccard)
-        .bind(TAG_COOCCURRENCE_RELATION_KIND)
-        .bind(TAG_COOCCURRENCE_ALGORITHM_VERSION)
-        .execute(&mut *transaction)
-        .await?;
-        inserted += 1;
-    }
-    transaction.commit().await?;
-    Ok(inserted)
-}
-
 /// Loads graph edges touching any seed tag. Edges are returned once even when multiple seeds
 /// share the same relation; callers can use the stored counts for explanations.
 pub async fn load_tag_cooccurrence_neighbors(
