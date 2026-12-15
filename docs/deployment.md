@@ -81,6 +81,21 @@ Base URL: http://localhost:11434/v1
 
 在 Docker 中运行 Vunori 且 Ollama 运行在宿主机时，`localhost` 指向容器自身。请改用宿主机可访问的地址，例如 `http://host.docker.internal:11434/v1`（取决于 Docker 平台），或将两个服务放到同一 Docker 网络中。
 
+### GPU Gate 请求头切换
+
+应用默认只发送原有 `X-OtamoryX-*` 审计头。聊天、视觉、JEV、原生决策与 embedding 请求共用这一规则；品牌更名不更换任务、尝试或租约身份。
+
+| 应用配置 | 旧 Gate | 已支持双代请求头的新 Gate |
+| --- | --- | --- |
+| 默认或 `VUNORI_GPU_GATE_NEW_HEADERS=false` | 沿用旧协议 | 继续接受旧头 |
+| `VUNORI_GPU_GATE_NEW_HEADERS=true` | 不可启用：新头可能透传上游 | 同时发送新旧头，Gate 须剥离两代头并关联同一审计记录 |
+
+先部署支持双代请求头的 GPU Gate，确认新旧头均能正确审计且不会透传上游，再将应用的 `VUNORI_GPU_GATE_NEW_HEADERS` 设为 `true` 并重启应用。只有显式值 `true` 才会开启；缺省、空值或其他值均保留旧协议。没有完成配对验证时保持默认值。
+
+这是一项新的部署开关，只读取进程环境中的 `VUNORI_GPU_GATE_NEW_HEADERS`，没有旧前缀或无前缀别名；旧变量不会隐式启用新协议。其余已有配置仍保留下文的新旧键优先级。
+
+启用后，`X-Vunori-*` 和 `X-OtamoryX-*` 使用相同任务、尝试和请求 ID；同一尝试中的不同 HTTP 请求仍使用不同请求 ID。回退到旧 Gate 前，先将该变量恢复为 `false` 并重启应用。本次更名不要求改变任何租约名称。
+
 ## 环境变量
 
 ```bash
@@ -108,7 +123,7 @@ VUNORI_CORS_ORIGINS=http://localhost:5173,https://yourdomain.com
 
 - `data/otamoryx.db` 和 `.otamoryx-trash` 是既有数据位置；不改名、不迁移，SQLite migration 文件也保持原校验和。
 - 旧环境变量、`OTAMORYX_IMAGE`、浏览器跨标签状态键和阅读器事件名继续读取或监听。
-- 发往 GPU Gate 的请求同时带 `X-Vunori-*` 和 `X-OtamoryX-*`，供新旧审计端互通。
+- GPU Gate 审计默认保留旧请求头；先部署并验证兼容 Gate，再显式开启新旧双头。
 - 插件 FFI/Host API 名称及现有插件临时目录仍保留旧前缀，以维持扩展兼容。
 - 旧容器名和缓存挂载目录用于识别、停止旧实例及沿用原挂载；新容器名为 `vunori`。
 - 两个初始化 migration 中的旧品牌注释不改写，避免改变历史 migration 校验和。

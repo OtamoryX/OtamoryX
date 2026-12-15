@@ -67,6 +67,8 @@ For Compose, set `VUNORI_JWT_SECRET` and run `docker compose up -d --build` to b
 
 To upgrade an existing `otamoryx` container, stop it before starting Vunori so both versions never open the same SQLite database at once. Reuse the same data, comics and cache mounts and JWT secret; the database remains at `data/otamoryx.db`.
 
+GPU Gate audit headers keep their legacy prefix by default. Deploy and verify the compatible Gate before enabling `VUNORI_GPU_GATE_NEW_HEADERS=true`; see the deployment guide for the switch and rollback order.
+
 See the [Deployment Guide](docs/deployment.md) for volume and configuration details.
 
 #### Local Development

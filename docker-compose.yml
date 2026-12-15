@@ -30,6 +30,8 @@ services:
       VUNORI_JWT_SECRET: "${VUNORI_JWT_SECRET:-}"
       OTAMORYX_JWT_SECRET: "${OTAMORYX_JWT_SECRET:-}"
       JWT_SECRET: "${JWT_SECRET:-}"
+      # Keep legacy audit headers until the compatible GPU Gate has been deployed and verified.
+      VUNORI_GPU_GATE_NEW_HEADERS: "${VUNORI_GPU_GATE_NEW_HEADERS:-false}"
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:3000/health"]

@@ -64,6 +64,8 @@ Web 应用地址为 `http://localhost:3000`，容器内后端监听 `8080`。
 
 从旧版升级时，先停止 `otamoryx` 容器，再启动 Vunori，避免两个版本同时打开同一个 SQLite 数据库。沿用原有 data、comics、cache 挂载和 JWT 密钥；数据库仍位于 `data/otamoryx.db`。
 
+GPU Gate 审计头默认沿用旧前缀。先部署并验证兼容 Gate，再开启 `VUNORI_GPU_GATE_NEW_HEADERS=true`；切换及回退顺序见部署指南。
+
 卷挂载和配置说明请参阅[部署指南](docs/deployment.md)。
 
 ### 本地开发

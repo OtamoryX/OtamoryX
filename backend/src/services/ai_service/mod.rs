@@ -48,7 +48,7 @@ pub(crate) use jev::{
     tag_relation_configuration_ready, tag_relation_is_available, tag_relation_scorer_version,
 };
 pub use language::title_hash;
-pub(crate) use provider::effective_output_token_limit;
+pub(crate) use provider::{apply_request_context, effective_output_token_limit};
 #[allow(unused_imports)]
 pub use provider::{run_chat_completion, run_vision_chat_completion, test_connection, VisionImage};
 pub(crate) use queue::MODEL_AVAILABILITY_WAIT_ERROR;

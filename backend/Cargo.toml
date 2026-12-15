@@ -1,6 +1,6 @@
 [package]
 name = "vunori-server"
-version = "0.1.0+20261216.2"
+version = "0.1.0+20261216.3"
 edition = "2021"
 rust-version = "1.95"
 authors = ["Vunori Contributors"]
