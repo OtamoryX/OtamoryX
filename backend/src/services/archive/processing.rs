@@ -543,7 +543,7 @@ mod tests {
 
     #[test]
     fn scan_walk_skips_trash_subtrees() {
-        let temp = std::env::temp_dir().join(format!("otamoryx-scan-test-{}", Uuid::new_v4()));
+        let temp = std::env::temp_dir().join(format!("vunori-scan-test-{}", Uuid::new_v4()));
         std::fs::create_dir_all(temp.join(".otamoryx-trash/nested")).unwrap();
         std::fs::create_dir_all(temp.join("visible/nested")).unwrap();
         std::fs::write(temp.join(".otamoryx-trash/book.cbz"), b"trash").unwrap();
@@ -568,7 +568,7 @@ mod tests {
     #[tokio::test]
     async fn scan_does_not_import_trash_and_removes_stale_library_records() {
         let pool = scan_test_pool().await;
-        let temp = std::env::temp_dir().join(format!("otamoryx-scan-test-{}", Uuid::new_v4()));
+        let temp = std::env::temp_dir().join(format!("vunori-scan-test-{}", Uuid::new_v4()));
         let trash = temp.join(".otamoryx-trash");
         std::fs::create_dir_all(&trash).unwrap();
         std::fs::write(trash.join("book.cbz"), b"trash").unwrap();
@@ -603,7 +603,7 @@ mod tests {
     #[tokio::test]
     async fn known_unreadable_archive_is_skipped_until_content_changes() {
         let pool = scan_test_pool().await;
-        let temp = std::env::temp_dir().join(format!("otamoryx-scan-test-{}", Uuid::new_v4()));
+        let temp = std::env::temp_dir().join(format!("vunori-scan-test-{}", Uuid::new_v4()));
         std::fs::create_dir_all(&temp).unwrap();
         let path = temp.join("broken.zip");
         std::fs::write(&path, b"first broken bytes").unwrap();
@@ -637,7 +637,7 @@ mod tests {
     #[tokio::test]
     async fn duplicate_hash_is_rejected_before_archive_processing() {
         let pool = scan_test_pool().await;
-        let temp = std::env::temp_dir().join(format!("otamoryx-scan-test-{}", Uuid::new_v4()));
+        let temp = std::env::temp_dir().join(format!("vunori-scan-test-{}", Uuid::new_v4()));
         std::fs::create_dir_all(&temp).unwrap();
         let path = temp.join("duplicate.zip");
         std::fs::write(&path, b"same bytes").unwrap();
@@ -695,7 +695,7 @@ mod tests {
     async fn process_new_archive_rejects_trash_paths_before_reading_the_file() {
         let pool = scan_test_pool().await;
         let path = std::env::temp_dir()
-            .join("otamoryx-scan-test")
+            .join("vunori-scan-test")
             .join(".otamoryx-trash")
             .join("missing.cbz");
         let error = ArchiveProcessingService::new(pool)

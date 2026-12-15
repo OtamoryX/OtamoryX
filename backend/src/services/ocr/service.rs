@@ -71,7 +71,7 @@ static MANAGER: OnceLock<Arc<OcrManager>> = OnceLock::new();
 pub fn init_ocr_manager() -> Arc<OcrManager> {
     MANAGER
         .get_or_init(|| {
-            let cache_path = std::env::var_os("OCR_MODEL_PATH")
+            let cache_path = crate::utils::environment::var_os("OCR_MODEL_PATH")
                 .map(PathBuf::from)
                 .unwrap_or_else(|| PathBuf::from("data/models/ocr"));
             if let Err(error) = std::fs::create_dir_all(&cache_path) {

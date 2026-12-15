@@ -29,10 +29,10 @@ pub async fn opds_root(State(_pool): State<Pool<Sqlite>>) -> Result<impl IntoRes
         r#"<?xml version="1.0" encoding="UTF-8"?>
 <feed xmlns="http://www.w3.org/2005/Atom" xmlns:opds="http://opds-spec.org/2010/catalog">
   <id>urn:uuid:opds-root</id>
-  <title>OtamoryX OPDS Catalog</title>
+  <title>Vunori OPDS Catalog</title>
   <updated>{}</updated>
   <author>
-    <name>OtamoryX</name>
+    <name>Vunori</name>
   </author>
   
   <link rel="self" href="/opds" type="application/atom+xml"/>
@@ -218,10 +218,10 @@ pub async fn opds_archives(
         r#"<?xml version="1.0" encoding="UTF-8"?>
 <feed xmlns="http://www.w3.org/2005/Atom" xmlns:opds="http://opds-spec.org/2010/catalog">
   <id>urn:uuid:archives-feed</id>
-  <title>OtamoryX Archives</title>
+  <title>Vunori Archives</title>
   <updated>{}</updated>
   <author>
-    <name>OtamoryX</name>
+    <name>Vunori</name>
   </author>
   
 {}
@@ -262,7 +262,7 @@ pub async fn opds_search(
   <title>Search Results</title>
   <updated>{}</updated>
   <author>
-    <name>OtamoryX</name>
+    <name>Vunori</name>
   </author>
   
   <link rel="self" href="/opds/search" type="application/atom+xml"/>
@@ -368,7 +368,7 @@ pub async fn opds_search(
   <title>Search Results for '{}'</title>
   <updated>{}</updated>
   <author>
-    <name>OtamoryX</name>
+    <name>Vunori</name>
   </author>
   
   <link rel="self" href="/opds/search?q={}&amp;page={}&amp;limit={}" type="application/atom+xml"/>

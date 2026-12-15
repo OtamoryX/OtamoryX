@@ -1,4 +1,4 @@
-# OtamoryX Requirements Document
+# Vunori Requirements Document
 
 **Version**: 1.0  
 **Date**: July 31, 2025  
@@ -7,7 +7,7 @@
 ## 1. Project Overview
 
 ### 1.1 Project Purpose
-OtamoryX is an open-source, self-deployable digital comic/manga reader and management platform designed to provide users with a modern, feature-rich alternative to existing solutions like LANraragi. The system enables users to organize, read, and manage their digital comic collections through both web and native desktop interfaces, while also serving as an OPDS v1.2 compliant server for integration with third-party comic reader applications.
+Vunori is an open-source, self-deployable digital comic/manga reader and management platform designed to provide users with a modern, feature-rich alternative to existing solutions like LANraragi. The system enables users to organize, read, and manage their digital comic collections through both web and native desktop interfaces, while also serving as an OPDS v1.2 compliant server for integration with third-party comic reader applications.
 
 ### 1.2 Core Objectives
 - **Self-deployment**: Enable users to run their own private comic library servers
@@ -598,4 +598,4 @@ OtamoryX is an open-source, self-deployable digital comic/manga reader and manag
 
 ---
 
-*This requirements document serves as the definitive specification for OtamoryX functionality based on the current codebase implementation and architecture design.*
+*This requirements document serves as the definitive specification for Vunori functionality based on the current codebase implementation and architecture design.*

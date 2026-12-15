@@ -1,10 +1,10 @@
-# OtamoryX 插件开发指南
+# Vunori 插件开发指南
 
-本目录包含 OtamoryX 插件系统的示例和开发指南。
+本目录包含 Vunori 插件系统的示例和开发指南。
 
 ## 插件系统概述
 
-OtamoryX 插件系统是一个基于 Rust 的可扩展架构，允许开发者创建自定义功能来扩展核心系统。插件采用动态库形式，通过标准化的接口与主系统交互。
+Vunori 插件系统是一个基于 Rust 的可扩展架构，允许开发者创建自定义功能来扩展核心系统。插件采用动态库形式，通过标准化的接口与主系统交互。
 
 ## 插件类型
 
@@ -305,9 +305,9 @@ pub trait MetadataExtractor {
 ## 社区和支持
 
 ### 开发者资源
-- [官方文档](https://github.com/your-org/otamoryx/docs)
-- [API 参考](https://github.com/your-org/otamoryx/api)
-- [示例仓库](https://github.com/your-org/otamoryx-plugins)
+- [官方文档](../../docs/)
+- [API 参考](https://github.com/OtamoryX/Vunori/tree/master/docs)
+- [插件示例](https://github.com/OtamoryX/Vunori/tree/master/examples/plugins)
 
 ### 获取帮助
 - GitHub Issues

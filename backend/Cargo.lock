@@ -3667,62 +3667,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "otamoryx-server"
-version = "0.1.0+20261216.1"
-dependencies = [
- "anyhow",
- "argon2",
- "async-trait",
- "atom_syndication",
- "axum",
- "base64 0.22.1",
- "candle-core",
- "candle-nn",
- "chrono",
- "config",
- "cron",
- "dashmap",
- "dotenvy",
- "futures",
- "image",
- "jsonwebtoken",
- "lazy_static",
- "libc",
- "libloading",
- "libsqlite3-sys",
- "lingua",
- "mime_guess",
- "moka",
- "natord",
- "notify",
- "oar-ocr",
- "pdf-extract",
- "rand 0.10.0",
- "reqwest",
- "serde",
- "serde_json",
- "sevenz-rust",
- "sha2 0.10.9",
- "sqlx",
- "strsim",
- "thiserror 2.0.18",
- "tokio",
- "tokio-test",
- "toml 1.1.2+spec-1.1.0",
- "tower",
- "tower-http",
- "tracing",
- "tracing-subscriber",
- "unicode-normalization",
- "unrar",
- "urlencoding",
- "uuid",
- "validator",
- "walkdir",
- "zip 8.2.0",
-]
-
-[[package]]
 name = "owned_ttf_parser"
 version = "0.25.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6232,6 +6176,62 @@ name = "version_check"
 version = "0.9.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
+
+[[package]]
+name = "vunori-server"
+version = "0.1.0+20261216.2"
+dependencies = [
+ "anyhow",
+ "argon2",
+ "async-trait",
+ "atom_syndication",
+ "axum",
+ "base64 0.22.1",
+ "candle-core",
+ "candle-nn",
+ "chrono",
+ "config",
+ "cron",
+ "dashmap",
+ "dotenvy",
+ "futures",
+ "image",
+ "jsonwebtoken",
+ "lazy_static",
+ "libc",
+ "libloading",
+ "libsqlite3-sys",
+ "lingua",
+ "mime_guess",
+ "moka",
+ "natord",
+ "notify",
+ "oar-ocr",
+ "pdf-extract",
+ "rand 0.10.0",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "sevenz-rust",
+ "sha2 0.10.9",
+ "sqlx",
+ "strsim",
+ "thiserror 2.0.18",
+ "tokio",
+ "tokio-test",
+ "toml 1.1.2+spec-1.1.0",
+ "tower",
+ "tower-http",
+ "tracing",
+ "tracing-subscriber",
+ "unicode-normalization",
+ "unrar",
+ "urlencoding",
+ "uuid",
+ "validator",
+ "walkdir",
+ "zip 8.2.0",
+]
 
 [[package]]
 name = "walkdir"

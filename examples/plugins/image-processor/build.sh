@@ -23,4 +23,4 @@ tar -czf ../image-processor-1.0.0.tar.gz *
 cd ../..
 
 echo "插件包已创建: target/image-processor-1.0.0.tar.gz"
-echo "可以通过 OtamoryX 管理界面上传此文件来安装插件"
+echo "可以通过 Vunori 管理界面上传此文件来安装插件"

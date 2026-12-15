@@ -1,6 +1,6 @@
 ---
 name: 💡 Feature Request
-about: Suggest an idea for OtamoryX
+about: Suggest an idea for Vunori
 title: '[FEATURE] '
 labels: ['enhancement']
 assignees: ''

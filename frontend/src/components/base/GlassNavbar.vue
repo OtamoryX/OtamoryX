@@ -124,7 +124,7 @@ interface Props {
 }
 
 const props = withDefaults(defineProps<Props>(), {
-  title: "OtamoryX",
+  title: "Vunori",
   fixed: false,
   transparent: false,
   showMobileMenu: true,

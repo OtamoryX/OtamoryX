@@ -9,11 +9,11 @@
       <RouterLink
         to="/library"
         class="flex shrink-0 items-center text-[var(--header-text)] transition-colors hover:text-white"
-        aria-label="OtamoryX 书库"
+        aria-label="Vunori 书库"
       >
         <BookOpenIcon class="h-5 w-5 text-[var(--header-text)] min-[390px]:mr-1.5" />
         <span class="hidden text-base font-semibold min-[390px]:inline"
-          >OtamoryX</span
+          >Vunori</span
         >
       </RouterLink>
 

@@ -1977,7 +1977,7 @@ mod tests {
     }
 
     async fn insert_trash_snapshot(pool: &Pool<Sqlite>, archive_id: &str, tag: &str) {
-        let trash_path = format!("/tmp/otamoryx-learning-{}.cbz", Uuid::new_v4());
+        let trash_path = format!("/tmp/vunori-learning-{}.cbz", Uuid::new_v4());
         let metadata = json!({
             "fileHash": "hash-1",
             "pageCount": 60,
@@ -2615,7 +2615,7 @@ mod tests {
             .await
             .unwrap();
         let purge_dir =
-            std::env::temp_dir().join(format!("otamoryx-learning-purge-{}", Uuid::new_v4()));
+            std::env::temp_dir().join(format!("vunori-learning-purge-{}", Uuid::new_v4()));
         tokio::fs::create_dir_all(&purge_dir).await.unwrap();
         let trash_path = purge_dir.join("archive.cbz");
         tokio::fs::write(&trash_path, b"safe test archive")

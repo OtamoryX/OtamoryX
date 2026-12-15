@@ -130,7 +130,7 @@
    ```
 
 3. 安装插件：
-   - 在 OtamoryX 管理界面中选择"插件管理"
+   - 在 Vunori 管理界面中选择"插件管理"
    - 点击"安装插件"
    - 上传生成的 `target/image-processor-1.0.0.tar.gz` 文件
 

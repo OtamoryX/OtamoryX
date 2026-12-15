@@ -1064,7 +1064,7 @@ mod tests {
         setup_categories_schema(&pool).await;
 
         let test_dir = std::env::temp_dir().join(format!(
-            "otamoryx-dynamic-delete-test-{}",
+            "vunori-dynamic-delete-test-{}",
             uuid::Uuid::new_v4()
         ));
         tokio::fs::create_dir_all(&test_dir)

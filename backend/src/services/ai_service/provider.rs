@@ -1555,7 +1555,7 @@ pub(super) fn configured_api_key_for_connection(
     if connection.auth_mode == AIAuthMode::None {
         return None;
     }
-    std::env::var("AI_PROVIDER_API_KEY")
+    crate::utils::environment::var("AI_PROVIDER_API_KEY")
         .ok()
         .filter(|value| !value.trim().is_empty())
         .or_else(|| {
@@ -1587,13 +1587,19 @@ pub(super) fn apply_request_context(
     let Some(context) = request_context else {
         return request;
     };
+    let request_id = Uuid::new_v4().to_string();
     request
+        .header("X-Vunori-Task-Id", &context.task_id)
+        .header("X-Vunori-Attempt-Id", &context.attempt_id)
+        .header("X-Vunori-Job-Type", &context.job_type)
+        .header("X-Vunori-Request-Id", &request_id)
+        // GPU Gate accepts both header generations during the application rename.
         .header("X-OtamoryX-Task-Id", &context.task_id)
         .header("X-OtamoryX-Attempt-Id", &context.attempt_id)
         .header("X-OtamoryX-Job-Type", &context.job_type)
         // One durable attempt may issue several completion-recovery requests. Keep those
         // requests individually addressable while retaining the same task/attempt grouping.
-        .header("X-OtamoryX-Request-Id", Uuid::new_v4().to_string())
+        .header("X-OtamoryX-Request-Id", request_id)
 }
 
 pub(super) fn chat_completions_endpoint(base_url: &str) -> Result<String> {

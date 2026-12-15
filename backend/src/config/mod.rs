@@ -1,3 +1,4 @@
+use crate::utils::environment;
 use serde::Deserialize;
 
 #[derive(Debug, Clone, Deserialize)]
@@ -50,6 +51,7 @@ impl Default for Config {
                 workers: 4,
             },
             database: DatabaseConfig {
+                // This filename is a persistent identity used by existing installations.
                 url: "sqlite://./data/otamoryx.db".to_string(),
                 max_connections: 20,
                 min_connections: 1,
@@ -83,13 +85,14 @@ impl Config {
     pub fn load() -> Result<Self, config::ConfigError> {
         let mut builder = config::Config::builder()
             .add_source(config::File::with_name("config/default").required(false))
-            .add_source(config::Environment::with_prefix("OTAMORYX"));
+            .add_source(config::Environment::with_prefix("OTAMORYX").ignore_empty(true))
+            .add_source(config::Environment::with_prefix("VUNORI").ignore_empty(true));
 
         // 覆盖环境变量
-        if let Ok(database_url) = std::env::var("DATABASE_URL") {
+        if let Ok(database_url) = environment::var("DATABASE_URL") {
             builder = builder.set_override("database.url", database_url)?;
         }
-        if let Ok(comics_path) = std::env::var("COMICS_PATH") {
+        if let Ok(comics_path) = environment::var("COMICS_PATH") {
             builder = builder.set_override("storage.comics_path", comics_path)?;
         }
 

@@ -2,7 +2,7 @@
 name = "image-processor"
 version = "1.0.0"
 description = "Advanced image processing plugin for comic pages optimization and enhancement"
-author = "OtamoryX Team"
+author = "Vunori Team"
 entry_point = "src/main.rs"
 
 [capabilities]

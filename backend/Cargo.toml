@@ -1,12 +1,12 @@
 [package]
-name = "otamoryx-server"
-version = "0.1.0+20261216.1"
+name = "vunori-server"
+version = "0.1.0+20261216.2"
 edition = "2021"
 rust-version = "1.95"
-authors = ["OtamoryX Contributors"]
-description = "OtamoryX digital comic/manga reader and management platform - Backend server"
-homepage = "https://github.com/your-username/OtamoryX"
-repository = "https://github.com/your-username/OtamoryX"
+authors = ["Vunori Contributors"]
+description = "Vunori digital comic/manga reader and management platform - Backend server"
+homepage = "https://github.com/OtamoryX/Vunori"
+repository = "https://github.com/OtamoryX/Vunori"
 license = "GPL-3.0"
 keywords = ["comic", "manga", "reader", "library", "self-hosted"]
 categories = ["multimedia", "web-programming"]

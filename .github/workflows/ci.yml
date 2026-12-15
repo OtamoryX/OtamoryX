@@ -1,4 +1,4 @@
-# OtamoryX CI/CD Pipeline
+# Vunori CI/CD Pipeline
 # Licensed under GPL-3.0 License - see LICENSE file for details
 name: CI/CD Pipeline
 
@@ -63,20 +63,20 @@ jobs:
       working-directory: backend
       run: |
         mkdir -p data
-        sqlx database create --database-url sqlite:data/otamoryx.db
-        sqlx migrate run --database-url sqlite:data/otamoryx.db --source migrations/sqlite
+        sqlx database create --database-url sqlite:data/vunori-ci.db
+        sqlx migrate run --database-url sqlite:data/vunori-ci.db --source migrations/sqlite
 
     - name: Check SQLx prepare status
       id: check
       working-directory: backend
       continue-on-error: true
-      run: cargo sqlx prepare --check --database-url sqlite:data/otamoryx.db
+      run: cargo sqlx prepare --check --database-url sqlite:data/vunori-ci.db
 
     - name: Run SQLx prepare and commit
       if: steps.check.outcome == 'failure'
       working-directory: backend
       run: |
-        cargo sqlx prepare --database-url sqlite:data/otamoryx.db
+        cargo sqlx prepare --database-url sqlite:data/vunori-ci.db
         git config user.name "github-actions[bot]"
         git config user.email "github-actions[bot]@users.noreply.github.com"
         git add .sqlx/
@@ -538,21 +538,21 @@ jobs:
     - name: Create release archive
       run: |
         mkdir -p release
-        cp backend/target/${{ matrix.target }}/release/otamoryx-server* release/
+        cp backend/target/${{ matrix.target }}/release/vunori-server* release/
         cp -r frontend/dist release/public
         cd release
         if [[ "${{ matrix.target }}" == *"windows"* ]]; then
-          zip -r otamoryx-${{ matrix.target }}.zip .
+          zip -r vunori-${{ matrix.target }}.zip .
         else
-          tar czf otamoryx-${{ matrix.target }}.tar.gz .
+          tar czf vunori-${{ matrix.target }}.tar.gz .
         fi
 
     - name: Upload release asset
       uses: softprops/action-gh-release@v2
       with:
         files: |
-          release/otamoryx-${{ matrix.target }}.zip
-          release/otamoryx-${{ matrix.target }}.tar.gz
+          release/vunori-${{ matrix.target }}.zip
+          release/vunori-${{ matrix.target }}.tar.gz
         fail_on_unmatched_files: false
 
   # Cleanup untagged images from GHCR after successful builds

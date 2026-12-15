@@ -1,4 +1,4 @@
-# Multi-stage build for OtamoryX
+# Multi-stage build for Vunori
 # Licensed under GPL-3.0 License - see LICENSE file for details
 FROM node:24-bookworm-slim AS frontend-builder
 
@@ -56,7 +56,7 @@ RUN apt-get update && apt-get install -y \
 WORKDIR /app
 
 # Copy backend binary
-COPY --from=backend-builder /app/backend/target/release/otamoryx-server ./
+COPY --from=backend-builder /app/backend/target/release/vunori-server ./
 
 # Copy frontend build to nginx public directory
 COPY --from=frontend-builder /app/frontend/dist ./public
@@ -66,7 +66,7 @@ COPY nginx.conf /etc/nginx/nginx.conf
 COPY supervisord.conf /etc/supervisor/conf.d/supervisord.conf
 
 # Create necessary directories and set permissions
-RUN mkdir -p data data/comics data/cache && chmod +x otamoryx-server
+RUN mkdir -p data data/comics data/cache && chmod +x vunori-server
 
 EXPOSE 3000
 

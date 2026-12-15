@@ -49,7 +49,7 @@ pnpm dev
 ## 项目结构
 
 ```
-OtamoryX/
+Vunori/
 ├── backend/           # Rust 后端 API
 │   ├── src/
 │   │   ├── main.rs

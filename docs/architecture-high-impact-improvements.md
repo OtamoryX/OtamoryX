@@ -1,4 +1,4 @@
-# OtamoryX 高价值架构改进建议
+# Vunori 高价值架构改进建议
 
 ## 目标
 
@@ -14,7 +14,7 @@
 
 这份文档不覆盖当前主路线图。
 
-当前仍以 [docs/roadmap.md](/home/sober/OtamoryX/docs/roadmap.md) 中的插件运行时闭环和后续 AI 业务能力为主；本文档只定义：
+当前仍以 [docs/roadmap.md](roadmap.md) 中的插件运行时闭环和后续 AI 业务能力为主；本文档只定义：
 
 - 主线功能完成后的高价值架构改造 backlog
 - 或者在不打断当前主线前提下，可以先做设计与局部铺垫的事项
@@ -118,13 +118,13 @@
 
 ### 证据
 
-- [backend/src/main.rs](/home/sober/OtamoryX/backend/src/main.rs#L19)
-- [backend/src/main.rs](/home/sober/OtamoryX/backend/src/main.rs#L55)
-- [backend/src/main.rs](/home/sober/OtamoryX/backend/src/main.rs#L125)
-- [backend/src/lib.rs](/home/sober/OtamoryX/backend/src/lib.rs#L15)
-- [backend/src/database/mod.rs](/home/sober/OtamoryX/backend/src/database/mod.rs#L31)
-- [backend/src/handlers/settings.rs](/home/sober/OtamoryX/backend/src/handlers/settings.rs#L53)
-- [backend/src/services/processing_pipeline.rs](/home/sober/OtamoryX/backend/src/services/processing_pipeline.rs#L10)
+- [backend/src/main.rs](../backend/src/main.rs#L19)
+- [backend/src/main.rs](../backend/src/main.rs#L55)
+- [backend/src/main.rs](../backend/src/main.rs#L125)
+- [backend/src/lib.rs](../backend/src/lib.rs#L15)
+- [backend/src/database/mod.rs](../backend/src/database/mod.rs#L31)
+- [backend/src/handlers/settings.rs](../backend/src/handlers/settings.rs#L53)
+- [backend/src/services/processing_pipeline.rs](../backend/src/services/processing_pipeline.rs#L10)
 
 ### 建议
 
@@ -194,14 +194,14 @@
 
 ### 证据
 
-- [backend/src/main.rs](/home/sober/OtamoryX/backend/src/main.rs#L94)
-- [backend/src/handlers/settings.rs](/home/sober/OtamoryX/backend/src/handlers/settings.rs#L107)
-- [backend/src/handlers/settings.rs](/home/sober/OtamoryX/backend/src/handlers/settings.rs#L264)
-- [backend/src/services/archive_processing_service.rs](/home/sober/OtamoryX/backend/src/services/archive_processing_service.rs#L148)
-- [backend/src/services/file_monitor_service.rs](/home/sober/OtamoryX/backend/src/services/file_monitor_service.rs#L105)
-- [backend/src/services/plugin_event_bus.rs](/home/sober/OtamoryX/backend/src/services/plugin_event_bus.rs#L152)
-- [backend/src/services/plugin_scheduler.rs](/home/sober/OtamoryX/backend/src/services/plugin_scheduler.rs#L147)
-- [backend/src/services/plugin_executor.rs](/home/sober/OtamoryX/backend/src/services/plugin_executor.rs#L138)
+- [backend/src/main.rs](../backend/src/main.rs#L94)
+- [backend/src/handlers/settings.rs](../backend/src/handlers/settings.rs#L107)
+- [backend/src/handlers/settings.rs](../backend/src/handlers/settings.rs#L264)
+- [backend/src/services/archive_processing_service.rs](../backend/src/services/archive_processing_service.rs#L148)
+- [backend/src/services/file_monitor_service.rs](../backend/src/services/file_monitor_service.rs#L105)
+- [backend/src/services/plugin_event_bus.rs](../backend/src/services/plugin_event_bus.rs#L152)
+- [backend/src/services/plugin_scheduler.rs](../backend/src/services/plugin_scheduler.rs#L147)
+- [backend/src/services/plugin_executor.rs](../backend/src/services/plugin_executor.rs#L138)
 
 ### 关键边界
 
@@ -289,18 +289,18 @@
 
 ### 证据
 
-- [frontend/src/utils/api.ts](/home/sober/OtamoryX/frontend/src/utils/api.ts#L45)
-- [frontend/src/utils/api.ts](/home/sober/OtamoryX/frontend/src/utils/api.ts#L76)
-- [frontend/src/utils/api.ts](/home/sober/OtamoryX/frontend/src/utils/api.ts#L98)
-- [frontend/src/utils/api.ts](/home/sober/OtamoryX/frontend/src/utils/api.ts#L132)
-- [backend/src/main.rs](/home/sober/OtamoryX/backend/src/main.rs#L128)
-- [frontend/src/router/index.ts](/home/sober/OtamoryX/frontend/src/router/index.ts#L47)
-- [frontend/src/App.vue](/home/sober/OtamoryX/frontend/src/App.vue#L117)
-- [frontend/src/stores/auth.ts](/home/sober/OtamoryX/frontend/src/stores/auth.ts#L17)
-- [frontend/src/views/ReaderView.vue](/home/sober/OtamoryX/frontend/src/views/ReaderView.vue#L745)
-- [frontend/src/views/SettingsView.vue](/home/sober/OtamoryX/frontend/src/views/SettingsView.vue#L848)
-- [frontend/src/views/SettingsView.vue](/home/sober/OtamoryX/frontend/src/views/SettingsView.vue#L1413)
-- [frontend/src/views/SettingsView.vue](/home/sober/OtamoryX/frontend/src/views/SettingsView.vue#L1527)
+- [frontend/src/utils/api.ts](../frontend/src/utils/api.ts#L45)
+- [frontend/src/utils/api.ts](../frontend/src/utils/api.ts#L76)
+- [frontend/src/utils/api.ts](../frontend/src/utils/api.ts#L98)
+- [frontend/src/utils/api.ts](../frontend/src/utils/api.ts#L132)
+- [backend/src/main.rs](../backend/src/main.rs#L128)
+- [frontend/src/router/index.ts](../frontend/src/router/index.ts#L47)
+- [frontend/src/App.vue](../frontend/src/App.vue#L117)
+- [frontend/src/stores/auth.ts](../frontend/src/stores/auth.ts#L17)
+- [frontend/src/views/ReaderView.vue](../frontend/src/views/ReaderView.vue#L745)
+- [frontend/src/views/SettingsView.vue](../frontend/src/views/SettingsView.vue#L848)
+- [frontend/src/views/SettingsView.vue](../frontend/src/views/SettingsView.vue#L1413)
+- [frontend/src/views/SettingsView.vue](../frontend/src/views/SettingsView.vue#L1527)
 
 ### 建议
 

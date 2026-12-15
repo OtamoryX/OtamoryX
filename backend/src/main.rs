@@ -19,6 +19,7 @@ use std::path::Path;
 use std::sync::Arc;
 use tower_http::cors::{AllowOrigin, CorsLayer};
 use tracing::info;
+use utils::environment;
 
 // 应用状态结构
 #[derive(Clone)]
@@ -47,22 +48,20 @@ use handlers::{
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // 初始化日志
+    let log_filter = environment::var("RUST_LOG").unwrap_or_else(|_| "info".to_string());
     tracing_subscriber::fmt()
         .with_target(true)
-        .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info")),
-        )
+        .with_env_filter(tracing_subscriber::EnvFilter::new(log_filter))
         .init();
 
     // 初始化 JWT 密钥（若环境未配置则为本进程自动生成）
     let _ = init_jwt_secret();
 
-    info!("Starting OtamoryX server v{}", env!("CARGO_PKG_VERSION"));
+    info!("Starting Vunori server v{}", env!("CARGO_PKG_VERSION"));
 
     // 初始化数据库连接池
-    let database_url =
-        std::env::var("DATABASE_URL").unwrap_or_else(|_| "sqlite:./data/otamoryx.db".to_string());
+    let database_url = environment::var("DATABASE_URL")
+        .unwrap_or_else(|_| "sqlite:./data/otamoryx.db".to_string());
     let pool = database::create_database_pool(&database_url).await?;
     let sqlite_pool = get_sqlite_pool(&pool)?;
     let seeded_count = bootstrap_seed_plugins(&sqlite_pool).await?;
@@ -636,7 +635,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             },
         ))
         .layer({
-            let origins = std::env::var("CORS_ORIGINS")
+            let origins = environment::var("CORS_ORIGINS")
                 .unwrap_or_else(|_| "http://localhost:5173".to_string());
             let origins: Vec<_> = origins
                 .split(',')
@@ -657,7 +656,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         });
 
     // 启动服务器
-    let bind_address = std::env::var("BIND_ADDRESS").unwrap_or_else(|_| "0.0.0.0:8080".to_string());
+    let bind_address =
+        environment::var("BIND_ADDRESS").unwrap_or_else(|_| "0.0.0.0:8080".to_string());
     let listener = tokio::net::TcpListener::bind(&bind_address).await?;
     info!("Server running on http://{}", bind_address);
 

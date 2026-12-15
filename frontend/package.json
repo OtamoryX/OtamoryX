@@ -1,15 +1,15 @@
 {
-  "name": "otamoryx-frontend",
-  "version": "0.1.0+20261216.1",
+  "name": "vunori-frontend",
+  "version": "0.1.0+20261216.2",
   "private": true,
   "type": "module",
-  "description": "OtamoryX digital comic/manga reader and management platform - Frontend",
-  "author": "OtamoryX Contributors",
+  "description": "Vunori digital comic/manga reader and management platform - Frontend",
+  "author": "Vunori Contributors",
   "license": "GPL-3.0",
-  "homepage": "https://github.com/your-username/OtamoryX",
+  "homepage": "https://github.com/OtamoryX/Vunori",
   "repository": {
     "type": "git",
-    "url": "https://github.com/your-username/OtamoryX.git"
+    "url": "https://github.com/OtamoryX/Vunori.git"
   },
   "scripts": {
     "dev": "vite",

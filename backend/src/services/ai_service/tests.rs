@@ -36,12 +36,19 @@ fn provider_request_context_groups_attempts_and_separates_requests() {
     .build()
     .unwrap();
 
+    assert_eq!(first.headers()["x-vunori-task-id"], "task-123");
     assert_eq!(first.headers()["x-otamoryx-task-id"], "task-123");
+    assert_eq!(first.headers()["x-vunori-attempt-id"], "attempt-456");
     assert_eq!(first.headers()["x-otamoryx-attempt-id"], "attempt-456");
+    assert_eq!(first.headers()["x-vunori-job-type"], "auto_tagging");
     assert_eq!(first.headers()["x-otamoryx-job-type"], "auto_tagging");
+    assert_eq!(
+        first.headers()["x-vunori-request-id"],
+        first.headers()["x-otamoryx-request-id"]
+    );
     assert_ne!(
-        first.headers()["x-otamoryx-request-id"],
-        second.headers()["x-otamoryx-request-id"]
+        first.headers()["x-vunori-request-id"],
+        second.headers()["x-vunori-request-id"]
     );
 }
 

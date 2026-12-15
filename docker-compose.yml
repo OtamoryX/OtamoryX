@@ -1,10 +1,11 @@
-# OtamoryX Docker Compose Configuration
+# Vunori Docker Compose Configuration
 # Licensed under GPL-3.0 License - see LICENSE file for details
 
 services:
-  otamoryx:
-    image: otamoryx:latest
-    container_name: otamoryx
+  vunori:
+    image: "${VUNORI_IMAGE:-${OTAMORYX_IMAGE:-vunori:latest}}"
+    build: .
+    container_name: vunori
     ports:
       - "3000:3000"
     volumes:
@@ -16,47 +17,19 @@ services:
       - /var/cache/otamoryx:/app/data/cache
     environment:
       # Server configuration
-      - RUST_LOG=info
-      - BIND_ADDRESS=0.0.0.0:8080
-      
+      VUNORI_RUST_LOG: "${VUNORI_RUST_LOG:-${OTAMORYX_RUST_LOG:-${RUST_LOG:-info}}}"
+      VUNORI_BIND_ADDRESS: "${VUNORI_BIND_ADDRESS:-${OTAMORYX_BIND_ADDRESS:-${BIND_ADDRESS:-0.0.0.0:8080}}}"
       # Database configuration
-      - DATABASE_URL=sqlite:/app/data/otamoryx.db
-      
+      VUNORI_DATABASE_URL: "${VUNORI_DATABASE_URL:-${OTAMORYX_DATABASE_URL:-${DATABASE_URL:-sqlite:/app/data/otamoryx.db}}}"
       # Comics library configuration
-      - COMICS_PATH=/app/data/comics
-      
+      VUNORI_COMICS_PATH: "${VUNORI_COMICS_PATH:-${OTAMORYX_COMICS_PATH:-${COMICS_PATH:-/app/data/comics}}}"
       # Cache configuration
-      - CACHE_PATH=/app/data/cache
-      - MAX_CACHE_SIZE_MB=1024
-      - CACHE_STRATEGY=balanced
-      
-      # File monitoring and scanning
-      - ENABLE_FILE_MONITORING=true
-      - SCAN_ON_STARTUP=true
-      - RECURSIVE_SCAN=true
-      - IGNORE_HIDDEN_FILES=true
-      
-      # Archive extraction settings
-      - MAX_EXTRACTION_THREADS=2
-      - ARCHIVE_TIMEOUT_SECONDS=300
-      
+      VUNORI_CACHE_PATH: "${VUNORI_CACHE_PATH:-${OTAMORYX_CACHE_PATH:-${CACHE_PATH:-/app/data/cache}}}"
       # Security settings
-      # IMPORTANT: Set JWT_SECRET environment variable before running
-      - JWT_SECRET=${JWT_SECRET:?JWT_SECRET environment variable is required for security}
-      - SESSION_TIMEOUT_MINUTES=1440
-      
-      # Performance tuning
-      - WORKER_THREADS=4
-      - MAX_CONNECTIONS=100
-      - REQUEST_TIMEOUT_SECONDS=30
-      
-      # Logging
-      - LOG_LEVEL=info
-      - LOG_FILE=/app/data/otamoryx.log
-      
-      # Plugin system
-      - PLUGIN_PATH=/app/plugins
-      - ENABLE_PLUGINS=true
+      # New keys win; previous OtamoryX and unprefixed deployments remain supported.
+      VUNORI_JWT_SECRET: "${VUNORI_JWT_SECRET:-}"
+      OTAMORYX_JWT_SECRET: "${OTAMORYX_JWT_SECRET:-}"
+      JWT_SECRET: "${JWT_SECRET:-}"
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:3000/health"]

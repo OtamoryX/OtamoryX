@@ -1,6 +1,6 @@
 ---
 name: 🐛 Bug Report
-about: Create a report to help us improve OtamoryX
+about: Create a report to help us improve Vunori
 title: '[BUG] '
 labels: ['bug']
 assignees: ''
@@ -29,7 +29,7 @@ If applicable, add screenshots to help explain your problem.
 **Desktop (please complete the following information):**
 - OS: [e.g. Windows 11, macOS 13.0, Ubuntu 22.04]
 - Browser: [e.g. Chrome 120, Firefox 121, Safari 17]
-- OtamoryX Version: [e.g. v1.0.0]
+- Vunori Version: [e.g. v1.0.0]
 - Deployment Method: [e.g. Docker, Standalone Binary, Desktop App]
 
 **Server Environment (if applicable):**
@@ -67,7 +67,7 @@ Add any other context about the problem here.
 ## ✅ Checklist
 - [ ] I have searched existing issues to ensure this bug hasn't been reported already
 - [ ] I have provided all relevant information above
-- [ ] I have tested this with the latest version of OtamoryX
+- [ ] I have tested this with the latest version of Vunori
 - [ ] I have included screenshots/logs where applicable
 
 ---

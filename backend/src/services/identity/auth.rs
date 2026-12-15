@@ -14,6 +14,7 @@ use crate::models::{
     AuthResponse, CreateUserRequest, InitializeSystemRequest, LoginRequest, SystemStatus, User,
     UserResponse, UserRole,
 };
+use crate::utils::environment;
 
 /// JWT Claims 结构体
 #[derive(Debug, Serialize, Deserialize)]
@@ -30,12 +31,12 @@ pub struct Claims {
 
 /// JWT token 有效期：24 小时（单位：秒）
 const JWT_EXPIRATION_SECONDS: usize = 24 * 60 * 60;
-const JWT_SECRET_ENV_KEY: &str = "JWT_SECRET";
+const JWT_SECRET_ENV_KEY: &str = "VUNORI_JWT_SECRET";
 
 static JWT_SECRET: OnceLock<String> = OnceLock::new();
 
 fn resolve_env_file_path() -> PathBuf {
-    if let Ok(path) = std::env::var("ENV_FILE") {
+    if let Ok(path) = environment::var("ENV_FILE") {
         return PathBuf::from(path);
     }
 
@@ -65,22 +66,24 @@ fn strip_wrapping_quotes(value: &str) -> &str {
 }
 
 fn parse_jwt_secret_from_env_contents(contents: &str) -> Option<String> {
-    for line in contents.lines() {
-        let trimmed = line.trim();
-        if trimmed.is_empty() || trimmed.starts_with('#') {
-            continue;
-        }
+    for key in [JWT_SECRET_ENV_KEY, "OTAMORYX_JWT_SECRET", "JWT_SECRET"] {
+        for line in contents.lines() {
+            let trimmed = line.trim();
+            if trimmed.is_empty() || trimmed.starts_with('#') {
+                continue;
+            }
 
-        let candidate = if let Some(rest) = trimmed.strip_prefix("export ") {
-            rest.trim()
-        } else {
-            trimmed
-        };
+            let candidate = if let Some(rest) = trimmed.strip_prefix("export ") {
+                rest.trim()
+            } else {
+                trimmed
+            };
 
-        if let Some(value) = candidate.strip_prefix("JWT_SECRET=") {
-            let value = strip_wrapping_quotes(value.trim());
-            if !value.is_empty() {
-                return Some(value.to_string());
+            if let Some(value) = candidate.strip_prefix(&format!("{key}=")) {
+                let value = strip_wrapping_quotes(value.trim());
+                if !value.is_empty() {
+                    return Some(value.to_string());
+                }
             }
         }
     }
@@ -108,7 +111,7 @@ fn append_jwt_secret_to_env_file(path: &Path, secret: &str) -> io::Result<()> {
     if has_content {
         writeln!(file)?;
     }
-    writeln!(file, "JWT_SECRET={}", secret)?;
+    writeln!(file, "VUNORI_JWT_SECRET={}", secret)?;
     Ok(())
 }
 
@@ -117,7 +120,7 @@ fn append_jwt_secret_to_env_file(path: &Path, secret: &str) -> io::Result<()> {
 pub fn init_jwt_secret() -> &'static str {
     JWT_SECRET
         .get_or_init(|| {
-            match std::env::var(JWT_SECRET_ENV_KEY) {
+            match environment::var("JWT_SECRET") {
                 Ok(secret) => {
                     if secret.len() < 32 {
                         tracing::warn!("JWT_SECRET is shorter than 32 bytes");
@@ -164,6 +167,40 @@ pub fn init_jwt_secret() -> &'static str {
             }
         })
         .as_str()
+}
+
+#[cfg(test)]
+mod env_compatibility_tests {
+    use super::*;
+
+    #[test]
+    fn env_file_secret_precedence_preserves_old_installations() {
+        assert_eq!(
+            parse_jwt_secret_from_env_contents(
+                "JWT_SECRET=legacy\nOTAMORYX_JWT_SECRET=old-prefix\nVUNORI_JWT_SECRET=new"
+            )
+            .as_deref(),
+            Some("new")
+        );
+        assert_eq!(
+            parse_jwt_secret_from_env_contents("JWT_SECRET=legacy\nOTAMORYX_JWT_SECRET=old-prefix")
+                .as_deref(),
+            Some("old-prefix")
+        );
+        assert_eq!(
+            parse_jwt_secret_from_env_contents("export JWT_SECRET='legacy'").as_deref(),
+            Some("legacy")
+        );
+    }
+
+    #[test]
+    fn generated_secret_uses_the_new_env_file_key() {
+        let path = std::env::temp_dir().join(format!("vunori-env-test-{}.env", Uuid::new_v4()));
+        append_jwt_secret_to_env_file(&path, "sample-secret").unwrap();
+        let contents = fs::read_to_string(&path).unwrap();
+        assert_eq!(contents, "VUNORI_JWT_SECRET=sample-secret\n");
+        fs::remove_file(path).unwrap();
+    }
 }
 
 /// 生成 JWT token

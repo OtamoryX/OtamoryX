@@ -1,9 +1,11 @@
-# OtamoryX 插件系统设计文档
+# Vunori 插件系统设计文档
 
 **版本**: 1.0 Draft
 **日期**: 2026-03-01
 **状态**: 设计阶段
-**参考**: LANraragi Plugin System, 现有 OtamoryX 架构
+**参考**: LANraragi Plugin System, 现有 Vunori 架构
+
+本文档仍是设计草案。插件 SDK、模板仓库和插件市场尚未发布；下方包名或服务地址不作为可安装依赖。既有 FFI/Host API 名称及示例中的 `/tmp/otamoryx` 路径暂作兼容标识，不随品牌更名改写。
 
 ---
 
@@ -55,7 +57,7 @@ LANraragi 的插件系统以**极简**著称:
 
 ### 2.2 我们借鉴什么
 
-| LANraragi 特性 | OtamoryX 适配方案 |
+| LANraragi 特性 | Vunori 适配方案 |
 |---------------|------------------|
 | 按类型分类插件 | 保留，定义 6 种插件类型对应我们的领域需求 |
 | `plugin_info()` 元数据函数 | 保留，改为 `plugin.toml` 声明式配置 + `Plugin` trait |
@@ -81,11 +83,11 @@ LANraragi 的插件系统以**极简**著称:
 
 ### 3.1 类型总览
 
-基于 OtamoryX 的核心领域和 LANraragi 的经验，定义以下 6 种插件类型:
+基于 Vunori 的核心领域和 LANraragi 的经验，定义以下 6 种插件类型:
 
 ```
 ┌─────────────────────────────────────────────────────────┐
-│                    OtamoryX 插件类型                       │
+│                    Vunori 插件类型                       │
 ├──────────────┬──────────────────────────────────────────┤
 │ Metadata     │ 从外部来源获取/生成档案的标签和元数据          │
 │ Download     │ 从 URL 下载档案文件到本地                    │
@@ -341,7 +343,7 @@ name = "E-Hentai Metadata"           # 显示名称（可变）
 version = "1.0.0"                    # 语义化版本
 type = "metadata"                    # metadata/download/processor/analyzer/script/endpoint
 description = "从 E-Hentai 获取档案元数据和标签"
-author = "OtamoryX Community"
+author = "Vunori Community"
 manifest_version = 1                 # plugin.toml 结构版本
 plugin_api_version = 1               # FFI/SDK ABI 版本（必须匹配主程序）
 
@@ -349,7 +351,7 @@ plugin_api_version = 1               # FFI/SDK ABI 版本（必须匹配主程�
 icon = "icon.png"                    # 插件图标（相对路径或 data:image URI）
 homepage = "https://github.com/..."
 license = "MIT"
-min_app_version = "0.6.5"            # 最低兼容的 OtamoryX 版本
+min_app_version = "0.6.5"            # 最低兼容的 Vunori 版本
 cooldown = 3                         # 执行冷却时间（秒），用于避免频繁请求
 oneshot_arg = "E-Hentai Gallery URL or ID"  # one-shot 参数描述
 
@@ -504,16 +506,12 @@ pub extern "C" fn otamoryx_handle_request(
 ) -> *mut c_char;  // 返回 PluginResponse JSON
 ```
 
-### 4.4 插件 SDK（otamoryx-plugin-sdk crate）
+### 4.4 插件 SDK（设计草案）
 
-提供一个 SDK crate 让开发者不必直接处理 FFI:
+计划提供 SDK，让开发者不必直接处理 FFI。独立 SDK crate 尚未发布，以下仅展示目标用法:
 
 ```rust
-// 在 Cargo.toml 中:
-// [dependencies]
-// otamoryx-plugin-sdk = "0.1"
-
-use otamoryx_plugin_sdk::prelude::*;
+// SDK crate 尚未发布，实际 crate 名待确定。
 
 pub struct EHentaiMetadata {
     config: MyConfig,
@@ -532,7 +530,7 @@ impl Plugin for EHentaiMetadata {
     }
 }
 
-#[otamoryx_metadata]  // 自动生成 otamoryx_get_tags FFI 函数
+#[plugin_sdk::metadata]  // 自动生成 otamoryx_get_tags FFI 函数
 #[async_trait]
 impl MetadataPlugin for EHentaiMetadata {
     async fn get_tags(
@@ -1144,7 +1142,7 @@ Response:
       "version": "1.0.0",
       "type": "metadata",
       "description": "从 E-Hentai 获取档案元数据和标签",
-      "author": "OtamoryX Community",
+      "author": "Vunori Community",
       "enabled": true,
       "execution_count": 142,
       "last_executed_at": "2026-03-01T10:30:00Z",
@@ -1322,11 +1320,7 @@ data/
 
 暂不在 v1 版本实现，但预留接口:
 
-```toml
-# 未来在系统设置中可配置插件仓库源
-[plugin_repository]
-url = "https://plugins.otamoryx.dev"
-```
+插件市场和公共仓库尚未发布。实现并公告服务地址前，不应将域名写入配置或依赖示例。
 
 ```
 GET  /api/v1/plugin-store/search?q=ehentai   → 搜索远程插件
@@ -1340,37 +1334,15 @@ GET  /api/v1/plugin-store/updates             → 检查更新
 
 ### 12.1 快速开始模板
 
-提供 `cargo-generate` 模板快速创建插件项目:
+`cargo-generate` 模板方案尚未发布:
 
-```bash
-# 安装模板
-cargo install cargo-generate
+独立的插件模板仓库尚未发布。当前示例以仓库内 `examples/plugins/` 为准。
 
-# 创建新插件项目
-cargo generate --git https://github.com/otamoryx/plugin-template \
-  --name my-metadata-plugin \
-  --define type=metadata
-```
-
-生成的项目包含:
-- 预配置的 `Cargo.toml`（引入 `otamoryx-plugin-sdk`）
-- `plugin.toml` 模板
-- `src/lib.rs` 骨架代码
-- `build.sh` 构建脚本
-- 基础测试
+模板发布前，请直接参考仓库内 `examples/plugins/`；依赖 crate 名尚未确定。
 
 ### 12.2 开发模式
 
-```bash
-# 在 OtamoryX 中启用插件开发模式
-OTAMORYX_PLUGIN_DEV=1 ./otamoryx
-
-# 开发模式特性:
-# - 监视 data/plugins/ 目录变化，自动重载插件
-# - 详细的 FFI 调用日志
-# - 放宽超时限制（便于 debug）
-# - 插件 stderr 输出转发到主系统日志
-```
+开发模式开关尚未实现，因此本节不提供可执行环境变量示例。
 
 ### 12.3 测试支持
 
@@ -1379,7 +1351,7 @@ SDK 提供 mock 工具:
 ```rust
 #[cfg(test)]
 mod tests {
-    use otamoryx_plugin_sdk::testing::*;
+    use plugin_sdk::testing::*;
 
     #[tokio::test]
     async fn test_metadata_extraction() {
@@ -1416,7 +1388,7 @@ mod tests {
 
 | 任务 | 说明 |
 |------|------|
-| 创建 `otamoryx-plugin-sdk` crate | FFI 胶水代码、过程宏、类型定义 |
+| 创建插件 SDK crate | FFI 胶水代码、过程宏、类型定义 |
 | 实现 Metadata 插件支持 | 完成 `MetadataPlugin` 流程，集成到 ProcessingPipeline |
 | 实现 Script 插件支持 | 完成 `ScriptPlugin` 流程 |
 | 内置 ComicInfo 提取插件 | 读取档案内的 `ComicInfo.xml` |
@@ -1494,7 +1466,7 @@ LANraragi 仅支持 3 种参数类型，虽然简单但限制了插件的配置�
 ```rust
 // ehentai-metadata/src/lib.rs
 
-use otamoryx_plugin_sdk::prelude::*;
+use plugin_sdk::prelude::*;
 use serde::Deserialize;
 
 #[derive(Debug, Deserialize)]
@@ -1509,7 +1481,7 @@ pub struct EHentaiMetadata {
     config: Config,
 }
 
-#[otamoryx_plugin]
+#[plugin_sdk::plugin]
 impl Plugin for EHentaiMetadata {
     fn new(config: serde_json::Value) -> Result<Self, PluginError> {
         let config: Config = serde_json::from_value(config)
@@ -1523,7 +1495,7 @@ impl Plugin for EHentaiMetadata {
     }
 }
 
-#[otamoryx_metadata]
+#[plugin_sdk::metadata]
 #[async_trait]
 impl MetadataPlugin for EHentaiMetadata {
     async fn get_tags(
@@ -1593,7 +1565,7 @@ struct EHGallery {
 
 ### 附录 B: 与 LANraragi 插件类型的映射
 
-| LANraragi | OtamoryX | 说明 |
+| LANraragi | Vunori | 说明 |
 |-----------|----------|------|
 | Metadata | Metadata | 功能一致 |
 | Login | — | 合并到 Metadata/Download 插件的 `plugin_dependencies.login_from` 配置中 |
@@ -1603,7 +1575,7 @@ struct EHGallery {
 | — | Analyzer | 新增，面向 AI 内容分析 |
 | — | Endpoint | 新增，LANraragi 不支持自定义 API |
 
-LANraragi 的 Login 插件在 OtamoryX 中不作为独立类型存在。认证逻辑可以:
+LANraragi 的 Login 插件在 Vunori 中不作为独立类型存在。认证逻辑可以:
 1. 内嵌在 Metadata/Download 插件中（简单场景）
 2. 通过 `plugin_dependencies.login_from` 引用其他插件的认证结果（复杂场景，如 EH 的 cookie）
 
@@ -1734,7 +1706,7 @@ impl PluginEventBus {
 }
 ```
 
-**与 LANraragi 的对比**: LANraragi 仅在新文件添加时自动触发已启用的 Metadata 插件（`exec_enabled_plugins_on_file`），没有通用的事件系统。OtamoryX 的事件总线让任意类型的插件都能响应系统事件。
+**与 LANraragi 的对比**: LANraragi 仅在新文件添加时自动触发已启用的 Metadata 插件（`exec_enabled_plugins_on_file`），没有通用的事件系统。Vunori 的事件总线让任意类型的插件都能响应系统事件。
 
 ---
 
@@ -1873,7 +1845,7 @@ impl PluginManager {
 
 ```
 data/logs/
-├── otamoryx.log            # 主系统日志
+├── vunori.log              # 主系统日志
 └── plugins/
     ├── filename-parser.log # 各插件独立日志
     ├── comicinfo.log
@@ -2032,7 +2004,7 @@ pub struct TagSource {
 [plugin]
 id = "ehentai-metadata"
 version = "2.0.0"
-min_app_version = "0.6.5"   # 最低兼容的 OtamoryX 版本
+min_app_version = "0.6.5"   # 最低兼容的 Vunori 版本
 manifest_version = 1
 plugin_api_version = 1       # 必须与主程序支持的 ABI 版本匹配
 
@@ -2097,7 +2069,7 @@ impl PluginManager {
 
 ## 21. 内置插件目录与实现计划
 
-本节参考 LANraragi 的 32 个内置插件，规划 OtamoryX 应随系统一起发布的内置插件。
+本节参考 LANraragi 的 32 个内置插件，规划 Vunori 应随系统一起发布的内置插件。
 内置插件与系统一同编译为同一二进制，不走 FFI 路径，直接实现 Rust trait。
 
 ### 21.1 LANraragi 内置插件全景
@@ -2111,9 +2083,9 @@ LANraragi 共有 **32 个内置插件**（22 Metadata + 4 Login + 3 Download + 3
 | **在线 API 对接** | 8 | EHentai+Login, nHentai+Login, Pixiv+Login, Hitomi, Chaika.moe, FAKKU+Login, HentagOnline |
 | **工具类** | 6 | RegexParse(文件名解析), CopyTags, CopyArchiveTags, DateAdded, FolderToCat, SourceFinder, nHentaiSourceConverter |
 
-### 21.2 OtamoryX 内置插件规划
+### 21.2 Vunori 内置插件规划
 
-将 LANraragi 的 32 个插件映射和重组为适合 OtamoryX 的版本。
+将 LANraragi 的 32 个插件映射和重组为适合 Vunori 的版本。
 分为 **内置（编译到主程序）** 和 **官方插件（独立发布但官方维护）** 两档。
 
 #### 内置插件（随系统发布，零配置可用）
@@ -2152,7 +2124,7 @@ LANraragi 共有 **32 个内置插件**（22 Metadata + 4 Login + 3 Download + 3
 | 21 | `hentag-online` | Metadata | HentagOnline | P2 | 从 Hentag.com 在线搜索标签 |
 | 22 | `ehentai-download` | Download | EHentai Download + Login | P1 | 从 E-Hentai 下载档案 |
 | 23 | `pixiv-download` | Download | Pixiv Download + Login | P1 | 从 Pixiv 下载作品 |
-| 24 | `image-optimizer` | Processor | — (OtamoryX 独有) | P2 | 图像优化与格式转换 |
+| 24 | `image-optimizer` | Processor | — (Vunori 独有) | P2 | 图像优化与格式转换 |
 
 > 注: LANraragi 的 FAKKU 相关插件（Metadata + Login）因 FAKKU 反爬措施频繁变化且用户群体较小，暂不实现。
 > LANraragi 的 MEMS（Mayriad's EH Master Script）和 CopyArchiveTags 因使用场景过于小众，暂不实现。
@@ -2286,7 +2258,7 @@ impl MetadataPlugin for FilenameParser {
 
 **字段映射**:
 
-| ComicInfo.xml 字段 | OtamoryX 标签/字段 |
+| ComicInfo.xml 字段 | Vunori 标签/字段 |
 |--------------------|--------------------|
 | `<Title>` | 档案标题 |
 | `<Series>` | `series:` 标签 |
@@ -2406,7 +2378,7 @@ default = "epoch"
 **对应 LANraragi**: EHentai Metadata + EHentai Login
 
 **功能描述**:
-OtamoryX 中最重要的在线 Metadata 插件。从 E-Hentai/ExHentai 搜索并获取档案标签。
+Vunori 中最重要的在线 Metadata 插件。从 E-Hentai/ExHentai 搜索并获取档案标签。
 
 **搜索策略**（按优先级）:
 1. 如果提供了 oneshot URL → 直接获取该 gallery
@@ -2708,7 +2680,7 @@ default = false
 **对应 LANraragi**: FolderToCat — 非常实用的组织工具
 
 **功能描述**:
-扫描内容目录，按子文件夹结构自动创建 OtamoryX 的静态分类（Category）。
+扫描内容目录，按子文件夹结构自动创建 Vunori 的静态分类（Category）。
 
 **示例**:
 ```
@@ -2807,7 +2779,7 @@ impl MetadataPlugin for EmbeddedFileParser {
 
 ##### 21.3.24 image-optimizer（图像优化器）
 
-**OtamoryX 独有** — LANraragi 无此功能
+**Vunori 独有** — LANraragi 无此功能
 
 **功能描述**:
 对档案内的图像进行优化处理：格式转换（WebP）、压缩、缩放、锐化等。
@@ -2913,7 +2885,7 @@ Phase 1: 插件框架 + P0 内置插件
 └── Week 4:   集成测试 + API 完善
 
 Phase 2: P1 插件 + SDK
-├── Week 5-6: otamoryx-plugin-sdk crate + 过程宏
+├── Week 5-6: plugin SDK crate + 过程宏
 ├── Week 7:   eze-parser + gallerydl-parser + koromo-parser
 ├── Week 8:   ehentai-metadata + nhentai-metadata (官方插件)
 └── Week 9:   folder-to-category + source-finder + 前端 UI

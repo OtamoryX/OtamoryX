@@ -218,7 +218,7 @@ fn preferred_search_title(local_title: &str, gallery: &NhentaiSearchGallery) -> 
 fn build_client(config: &NhentaiConfig) -> Result<Client, String> {
     Client::builder()
         .timeout(Duration::from_millis(config.request_timeout_ms))
-        .user_agent("OtamoryX Metadata/1.0")
+        .user_agent("Vunori Metadata/1.0")
         .build()
         .map_err(|err| format!("创建 nHentai 请求失败: {err}"))
 }
