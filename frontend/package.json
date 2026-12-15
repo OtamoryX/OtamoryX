@@ -1,6 +1,6 @@
 {
   "name": "vunori-frontend",
-  "version": "0.1.0+20261216.3",
+  "version": "0.1.0+20261216.4",
   "private": true,
   "type": "module",
   "description": "Vunori digital comic/manga reader and management platform - Frontend",

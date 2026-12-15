@@ -245,7 +245,7 @@ unsafe extern "C" fn count_statement(
 
 // Kept identical to the unmodified startup algorithm to measure its real SQL and reads.
 async fn original_rebuild(pool: &Pool<Sqlite>) -> Result<usize> {
-    use otamoryx_server::services::recommendations::{namespace_policy::*, tag_cooccurrence::*};
+    use vunori_server::services::recommendations::{namespace_policy::*, tag_cooccurrence::*};
     let metadata_namespaces = load_metadata_namespace_set(pool).await?;
     let rows = sqlx::query(
         "SELECT at.archive_id, t.id, t.namespace FROM archive_tags at JOIN tags t ON t.id = at.tag_id ORDER BY at.archive_id, t.id",
@@ -331,7 +331,7 @@ async fn sample(
     let edges = if force_rebuild {
         original_rebuild(&pool).await?
     } else {
-        otamoryx_server::services::recommendations::cooccurrence_rebuild::refresh_tag_cooccurrence_edges(&pool)
+        vunori_server::services::recommendations::cooccurrence_rebuild::refresh_tag_cooccurrence_edges(&pool)
             .await?
             .unwrap_or_default()
     };
@@ -387,12 +387,12 @@ fn main() -> Result<()> {
             // Compare old graph contents with the first revision-aware build in the same DB.
             let pool = open_pool(&optimized).await?;
             let before_first_startup = graph_snapshot(&pool).await?;
-            let first_startup = otamoryx_server::services::recommendations::cooccurrence_rebuild::refresh_tag_cooccurrence_edges(&pool)
+            let first_startup = vunori_server::services::recommendations::cooccurrence_rebuild::refresh_tag_cooccurrence_edges(&pool)
                 .await?
                 .ok_or_else(|| anyhow::anyhow!("first startup after migration must build an unverified graph"))?;
             let after_first_startup = graph_snapshot(&pool).await?;
             anyhow::ensure!(before_first_startup == after_first_startup, "first migration rebuild changed graph contents");
-            let repeated_startup = otamoryx_server::services::recommendations::cooccurrence_rebuild::refresh_tag_cooccurrence_edges(&pool).await?;
+            let repeated_startup = vunori_server::services::recommendations::cooccurrence_rebuild::refresh_tag_cooccurrence_edges(&pool).await?;
             anyhow::ensure!(repeated_startup.is_none(), "unchanged repeated startup must skip the full rebuild");
             anyhow::ensure!(after_first_startup == graph_snapshot(&pool).await?, "repeated startup changed graph contents");
             println!("same_database_equivalence=true legacy_edges={} first_startup_rebuilt={} repeated_startup_skipped=true", before_first_startup.len(), first_startup);
