@@ -11,8 +11,7 @@ use tokio::{
 use crate::models::{
     EmbeddingAuthMode, EmbeddingProvider, EmbeddingSettings, EMBEDDING_SETTINGS_VERSION,
 };
-use crate::services::ai_service::AIRequestContext;
-use uuid::Uuid;
+use crate::services::ai_service::{apply_request_context, AIRequestContext};
 
 const SETTINGS_KEY: &str = "ai_embedding_settings";
 const API_KEY_SETTINGS_KEY: &str = "ai_embedding_api_key";
@@ -379,20 +378,6 @@ fn authenticated_post(
     }
 }
 
-fn apply_request_context(
-    request: reqwest::RequestBuilder,
-    request_context: Option<&AIRequestContext>,
-) -> reqwest::RequestBuilder {
-    let Some(context) = request_context else {
-        return request;
-    };
-    request
-        .header("X-OtamoryX-Task-Id", &context.task_id)
-        .header("X-OtamoryX-Attempt-Id", &context.attempt_id)
-        .header("X-OtamoryX-Job-Type", &context.job_type)
-        .header("X-OtamoryX-Request-Id", Uuid::new_v4().to_string())
-}
-
 fn configured_api_key(settings: &EmbeddingSettings) -> Option<String> {
     if settings.auth_mode == EmbeddingAuthMode::None {
         return None;
@@ -651,6 +636,10 @@ mod tests {
         assert_eq!(first.headers()["x-otamoryx-task-id"], "task-123");
         assert_eq!(first.headers()["x-otamoryx-attempt-id"], "attempt-456");
         assert_eq!(first.headers()["x-otamoryx-job-type"], "auto_tagging");
+        assert!(first
+            .headers()
+            .keys()
+            .all(|name| !name.as_str().starts_with("x-vunori-")));
         assert_ne!(
             first.headers()["x-otamoryx-request-id"],
             second.headers()["x-otamoryx-request-id"]

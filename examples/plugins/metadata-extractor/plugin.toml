@@ -2,7 +2,7 @@
 name = "metadata-extractor"
 version = "1.0.0"
 description = "Extract metadata from comic archives and generate tags automatically"
-author = "OtamoryX Team"
+author = "Vunori Team"
 entry_point = "src/main.rs"
 
 [capabilities]

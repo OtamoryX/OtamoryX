@@ -1,6 +1,6 @@
-# OtamoryX
+# Vunori
 
-**OtamoryX** 是一个开源、可自部署的数字漫画阅读器和管理平台，旨在为用户提供现代化、功能丰富的替代方案（对标 LANraragi 等现有解决方案）。
+**Vunori** 是一个开源、可自部署的数字漫画阅读器和管理平台，旨在为用户提供现代化、功能丰富的替代方案（对标 LANraragi 等现有解决方案）。
 
 ## ✨ 核心特性
 
@@ -31,36 +31,40 @@
 
 ## 🚀 快速开始
 
-### Docker 部署（推荐）
+### Docker 部署
 
-当前 `master` 分支构建的镜像已发布到 GitHub Container Registry：
-`ghcr.io/otamoryx/otamoryx:main-unstable-latest`。
+仓库更名和首个 Vunori 镜像发布尚未完成。CI 会从仓库元数据动态生成 GitHub Container
+Registry 镜像名，不预设 Vunori 组织或已有镜像包。当前请从源码构建：
 
 ```bash
 # 准备持久化目录
 mkdir -p data comics cache
 
-export JWT_SECRET="replace-with-a-long-random-secret"
+export VUNORI_JWT_SECRET="replace-with-a-long-random-secret"
 
-# 运行已发布的镜像
+docker build -t vunori:local .
+
+# 运行本地镜像
 docker run -d \
-  --name otamoryx \
+  --name vunori \
   --restart unless-stopped \
   -p 3000:3000 \
-  -e JWT_SECRET="$JWT_SECRET" \
-  -e DATABASE_URL=sqlite:/app/data/otamoryx.db \
-  -e COMICS_PATH=/app/data/comics \
+  -e VUNORI_JWT_SECRET="$VUNORI_JWT_SECRET" \
+  -e VUNORI_DATABASE_URL=sqlite:/app/data/otamoryx.db \
+  -e VUNORI_COMICS_PATH=/app/data/comics \
   -v "$PWD/data:/app/data" \
   -v "$PWD/comics:/app/data/comics" \
   -v "$PWD/cache:/app/data/cache" \
-  ghcr.io/otamoryx/otamoryx:main-unstable-latest
+  vunori:local
 ```
 
 Web 应用地址为 `http://localhost:3000`，容器内后端监听 `8080`。
 
-使用 Compose 时，设置 `JWT_SECRET` 后执行 `docker compose up -d` 即可；仓库内的 Compose 文件默认使用相同的已发布镜像。稳定版本发布后，可以设置 `OTAMORYX_IMAGE=ghcr.io/otamoryx/otamoryx:latest` 切换到稳定镜像。
+使用 Compose 时，设置 `VUNORI_JWT_SECRET` 后执行 `docker compose up -d --build`，从当前源码构建。首个 Vunori 镜像包发布后，用 `VUNORI_IMAGE` 指定已发布的镜像引用，再执行 `docker compose up -d --no-build --pull always` 拉取并使用该镜像。
 
-如果要从源码构建，请执行 `docker build -t otamoryx:local .`，然后运行 `OTAMORYX_IMAGE=otamoryx:local docker compose up -d`。
+从旧版升级时，先停止 `otamoryx` 容器，再启动 Vunori，避免两个版本同时打开同一个 SQLite 数据库。沿用原有 data、comics、cache 挂载和 JWT 密钥；数据库仍位于 `data/otamoryx.db`。
+
+GPU Gate 审计头默认沿用旧前缀。先部署并验证兼容 Gate，再开启 `VUNORI_GPU_GATE_NEW_HEADERS=true`；切换及回退顺序见部署指南。
 
 卷挂载和配置说明请参阅[部署指南](docs/deployment.md)。
 
@@ -97,4 +101,4 @@ cd frontend && pnpm install && pnpm dev
 
 ## 🌟 支持
 
-如果您觉得 OtamoryX 有用，请考虑在 GitHub 上给它一个星标！
+如果您觉得 Vunori 有用，请考虑在 GitHub 上给它一个星标！

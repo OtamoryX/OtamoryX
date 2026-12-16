@@ -39,10 +39,143 @@ fn provider_request_context_groups_attempts_and_separates_requests() {
     assert_eq!(first.headers()["x-otamoryx-task-id"], "task-123");
     assert_eq!(first.headers()["x-otamoryx-attempt-id"], "attempt-456");
     assert_eq!(first.headers()["x-otamoryx-job-type"], "auto_tagging");
+    assert!(first
+        .headers()
+        .keys()
+        .all(|name| !name.as_str().starts_with("x-vunori-")));
     assert_ne!(
         first.headers()["x-otamoryx-request-id"],
         second.headers()["x-otamoryx-request-id"]
     );
+}
+
+#[test]
+fn gpu_gate_new_headers_require_explicit_opt_in() {
+    for value in [
+        None,
+        Some(""),
+        Some("false"),
+        Some("1"),
+        Some("enabled"),
+        Some("tru"),
+    ] {
+        assert!(!gpu_gate_new_headers_enabled(value), "{value:?}");
+    }
+    for value in [Some("true"), Some("TRUE"), Some(" true ")] {
+        assert!(gpu_gate_new_headers_enabled(value), "{value:?}");
+    }
+}
+
+#[test]
+fn opted_in_gpu_gate_headers_keep_both_generations_identical() {
+    let context = AIRequestContext {
+        task_id: "sample-task".to_string(),
+        attempt_id: "sample-attempt".to_string(),
+        job_type: "auto_tagging".to_string(),
+    };
+    let build = || {
+        apply_request_context_with_new_headers(
+            reqwest::Client::new().post("http://localhost/v1/chat/completions"),
+            Some(&context),
+            true,
+        )
+        .build()
+        .unwrap()
+    };
+    let first = build();
+    let second = build();
+    for suffix in ["task-id", "attempt-id", "job-type", "request-id"] {
+        assert_eq!(
+            first.headers()[format!("x-vunori-{suffix}").as_str()],
+            first.headers()[format!("x-otamoryx-{suffix}").as_str()]
+        );
+    }
+    assert_ne!(
+        first.headers()["x-vunori-request-id"],
+        second.headers()["x-vunori-request-id"]
+    );
+}
+
+#[test]
+fn gpu_gate_header_opt_in_does_not_create_context_for_untracked_requests() {
+    for enabled in [false, true] {
+        let request = apply_request_context_with_new_headers(
+            reqwest::Client::new().post("http://localhost/v1/chat/completions"),
+            None,
+            enabled,
+        )
+        .build()
+        .unwrap();
+        assert!(request.headers().is_empty());
+    }
+}
+
+#[test]
+fn gpu_gate_protocol_can_switch_to_dual_and_back_after_restart() {
+    // Use a separate process for each deployment configuration; no shared test environment is
+    // mutated while other provider or embedding tests are running.
+    for (configured, expected) in [
+        (None, false),
+        (Some("true"), true),
+        (Some("false"), false),
+        (Some(""), false),
+        (Some("tru"), false),
+    ] {
+        let mut process = std::process::Command::new(std::env::current_exe().unwrap());
+        process
+            .args([
+                "--exact",
+                "services::ai_service::tests::gpu_gate_protocol_header_probe",
+                "--nocapture",
+            ])
+            .env_remove("VUNORI_GPU_GATE_NEW_HEADERS")
+            // This new deployment switch has no legacy aliases. Old ambient variables must
+            // never implicitly enable a protocol that the deployed Gate may not understand.
+            .env("OTAMORYX_GPU_GATE_NEW_HEADERS", "true")
+            .env("GPU_GATE_NEW_HEADERS", "true")
+            .env("VUNORI_TEST_EXPECT_NEW_GATE_HEADERS", expected.to_string());
+        if let Some(configured) = configured {
+            process.env("VUNORI_GPU_GATE_NEW_HEADERS", configured);
+        }
+        let output = process.output().unwrap();
+        assert!(
+            output.status.success() && String::from_utf8_lossy(&output.stdout).contains("1 passed"),
+            "configuration {configured:?}: {}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+}
+
+#[test]
+fn gpu_gate_protocol_header_probe() {
+    let Ok(expected) = std::env::var("VUNORI_TEST_EXPECT_NEW_GATE_HEADERS") else {
+        return;
+    };
+    let expected = expected == "true";
+    let context = AIRequestContext {
+        task_id: "sample-task".to_string(),
+        attempt_id: "sample-attempt".to_string(),
+        job_type: "auto_tagging".to_string(),
+    };
+    let request = apply_request_context(
+        reqwest::Client::new().post("http://localhost/v1/chat/completions"),
+        Some(&context),
+    )
+    .build()
+    .unwrap();
+    for suffix in ["task-id", "attempt-id", "job-type", "request-id"] {
+        let old = format!("x-otamoryx-{suffix}");
+        let new = format!("x-vunori-{suffix}");
+        assert!(request.headers().contains_key(&old));
+        assert_eq!(request.headers().contains_key(&new), expected);
+        if expected {
+            assert_eq!(
+                request.headers()[old.as_str()],
+                request.headers()[new.as_str()]
+            );
+        }
+    }
 }
 
 #[test]

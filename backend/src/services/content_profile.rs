@@ -1098,8 +1098,7 @@ mod tests {
 
     #[tokio::test]
     async fn tag_change_requested_during_a_running_profile_is_replayed_after_completion() {
-        let temp_dir =
-            std::env::temp_dir().join(format!("otamoryx-profile-test-{}", Uuid::new_v4()));
+        let temp_dir = std::env::temp_dir().join(format!("vunori-profile-test-{}", Uuid::new_v4()));
         std::fs::create_dir_all(&temp_dir).expect("profile test directory should be created");
         let archive_path = temp_dir.join("archive.cbz");
         write_test_archive(&archive_path);
@@ -1168,7 +1167,7 @@ mod tests {
     #[tokio::test]
     async fn tag_change_rebuilds_an_existing_completed_profile_from_current_archive_tags() {
         let temp_dir =
-            std::env::temp_dir().join(format!("otamoryx-profile-refresh-{}", Uuid::new_v4()));
+            std::env::temp_dir().join(format!("vunori-profile-refresh-{}", Uuid::new_v4()));
         std::fs::create_dir_all(&temp_dir).expect("profile test directory should be created");
         let archive_path = temp_dir.join("archive.cbz");
         write_test_archive(&archive_path);
@@ -1270,7 +1269,7 @@ mod tests {
     #[tokio::test]
     async fn batch_enqueue_deduplicates_archives_and_skips_completed_profiles() {
         let temp_dir =
-            std::env::temp_dir().join(format!("otamoryx-profile-batch-{}", Uuid::new_v4()));
+            std::env::temp_dir().join(format!("vunori-profile-batch-{}", Uuid::new_v4()));
         std::fs::create_dir_all(&temp_dir).expect("profile test directory should be created");
         let archive_path = temp_dir.join("archive.cbz");
         let pool = profile_test_pool(&archive_path).await;

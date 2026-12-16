@@ -263,7 +263,7 @@ async fn setup() -> (Pool<Sqlite>, std::path::PathBuf) {
     sqlx::query("CREATE TABLE trash_entries (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, archive_id TEXT NOT NULL, original_path TEXT NOT NULL, trash_path TEXT, reason TEXT, rule_version TEXT, rule_id TEXT, evaluation_id TEXT, model_confidence REAL, metadata_json TEXT NOT NULL, operation_id TEXT, operation_type TEXT, decision_key TEXT, status TEXT NOT NULL, deleted_at DATETIME NOT NULL, expires_at DATETIME, restored_at DATETIME, cleanup_attempts INTEGER NOT NULL DEFAULT 0, last_cleanup_attempt_at DATETIME, last_cleanup_error TEXT, expired_at DATETIME, restore_claimed_at DATETIME)").execute(&pool).await.unwrap();
     sqlx::query("CREATE TABLE trash_operations (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, operation_type TEXT NOT NULL, group_key TEXT NOT NULL, keep_archive_id TEXT NOT NULL, idempotency_key TEXT NOT NULL, migration_snapshot_json TEXT NOT NULL DEFAULT '{}', status TEXT NOT NULL, created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, expires_at DATETIME, restored_at DATETIME)").execute(&pool).await.unwrap();
     sqlx::query("CREATE TABLE trash_operation_members (id TEXT PRIMARY KEY, operation_id TEXT NOT NULL, archive_id TEXT NOT NULL, trash_entry_id TEXT NOT NULL, migration_snapshot_json TEXT NOT NULL DEFAULT '{}', sequence INTEGER NOT NULL DEFAULT 0, created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, UNIQUE(operation_id, archive_id), UNIQUE(operation_id, sequence), UNIQUE(trash_entry_id), FOREIGN KEY (operation_id) REFERENCES trash_operations(id) ON DELETE CASCADE, FOREIGN KEY (trash_entry_id) REFERENCES trash_entries(id) ON DELETE RESTRICT)").execute(&pool).await.unwrap();
-    let temp_dir = std::env::temp_dir().join(format!("otamoryx-trash-test-{}", Uuid::new_v4()));
+    let temp_dir = std::env::temp_dir().join(format!("vunori-trash-test-{}", Uuid::new_v4()));
     tokio::fs::create_dir_all(&temp_dir).await.unwrap();
     (pool, temp_dir)
 }
@@ -532,7 +532,7 @@ async fn moves_and_restores_archive_with_current_database_schema() {
     .execute(&pool)
     .await
     .unwrap();
-    let temp_dir = std::env::temp_dir().join(format!("otamoryx-trash-test-{}", Uuid::new_v4()));
+    let temp_dir = std::env::temp_dir().join(format!("vunori-trash-test-{}", Uuid::new_v4()));
     tokio::fs::create_dir_all(&temp_dir).await.unwrap();
     let path = temp_dir.join("book.cbz");
     tokio::fs::write(&path, b"book").await.unwrap();

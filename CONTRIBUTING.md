@@ -1,4 +1,4 @@
-# Contributing to OtamoryX
+# Contributing to Vunori
 
 [English](#english) | [中文 (Chinese)](#中文)
 
@@ -6,17 +6,17 @@
 
 ## English
 
-Thank you for your interest in contributing to OtamoryX! We welcome contributions from the community and are excited to see what you can bring to this project.
+Thank you for your interest in contributing to Vunori! We welcome contributions from the community and are excited to see what you can bring to this project.
 
 ### 🤝 How to Contribute
 
-There are many ways to contribute to OtamoryX:
+There are many ways to contribute to Vunori:
 
 - 🐛 **Report bugs** - Help us identify and fix issues
 - 💡 **Suggest features** - Share ideas for new functionality
 - 📝 **Improve documentation** - Help make our docs clearer and more comprehensive
 - 💻 **Submit code** - Fix bugs, implement features, or optimize performance
-- 🌐 **Translate** - Help make OtamoryX accessible in more languages
+- 🌐 **Translate** - Help make Vunori accessible in more languages
 - 🧪 **Test** - Help test new features and releases
 
 ### 🛠️ Development Setup
@@ -35,8 +35,8 @@ Make sure you have the following installed:
 1. **Fork the repository** on GitHub
 2. **Clone your fork** locally:
    ```bash
-   git clone https://github.com/your-username/otamoryx.git
-   cd otamoryx
+   git clone https://github.com/OtamoryX/Vunori.git
+   cd Vunori
    ```
 
 3. **Set up the backend**:
@@ -188,7 +188,7 @@ We appreciate help with testing:
 
 ### 🌐 Translation
 
-Help make OtamoryX accessible worldwide:
+Help make Vunori accessible worldwide:
 
 - Translate UI strings in the frontend
 - Translate documentation
@@ -199,7 +199,7 @@ Help make OtamoryX accessible worldwide:
 
 If you need help contributing:
 
-- 💬 **Discussions** - Use [GitHub Discussions](https://github.com/username/otamoryx/discussions)
+- 💬 **Discussions** - Use [GitHub Discussions](https://github.com/OtamoryX/Vunori/discussions)
 - 🐛 **Issues** - Create an issue for bugs or feature requests
 - 📧 **Email** - Contact maintainers directly
 
@@ -209,23 +209,23 @@ Please note that this project is governed by our [Code of Conduct](CODE_OF_CONDU
 
 ### 📄 License
 
-By contributing to OtamoryX, you agree that your contributions will be licensed under the GNU General Public License v3.0.
+By contributing to Vunori, you agree that your contributions will be licensed under the GNU General Public License v3.0.
 
 ---
 
 ## 中文
 
-感谢您对 OtamoryX 项目的贡献兴趣！我们欢迎社区贡献，并期待看到您为这个项目带来的价值。
+感谢您对 Vunori 项目的贡献兴趣！我们欢迎社区贡献，并期待看到您为这个项目带来的价值。
 
 ### 🤝 如何贡献
 
-有多种方式可以为 OtamoryX 做出贡献：
+有多种方式可以为 Vunori 做出贡献：
 
 - 🐛 **报告错误** - 帮助我们识别和修复问题
 - 💡 **建议功能** - 分享新功能的想法
 - 📝 **改进文档** - 帮助使我们的文档更清晰、更全面
 - 💻 **提交代码** - 修复错误、实现功能或优化性能
-- 🌐 **翻译** - 帮助 OtamoryX 支持更多语言
+- 🌐 **翻译** - 帮助 Vunori 支持更多语言
 - 🧪 **测试** - 帮助测试新功能和版本
 
 ### 🛠️ 开发环境搭建
@@ -244,8 +244,8 @@ By contributing to OtamoryX, you agree that your contributions will be licensed 
 1. **Fork 仓库** 在 GitHub 上
 2. **克隆到本地**:
    ```bash
-   git clone https://github.com/your-username/otamoryx.git
-   cd otamoryx
+   git clone https://github.com/OtamoryX/Vunori.git
+   cd Vunori
    ```
 
 3. **设置后端**:
@@ -397,7 +397,7 @@ docs: 更新 API 文档
 
 ### 🌐 翻译
 
-帮助 OtamoryX 走向世界：
+帮助 Vunori 走向世界：
 
 - 翻译前端 UI 字符串
 - 翻译文档
@@ -408,7 +408,7 @@ docs: 更新 API 文档
 
 如果您在贡献过程中需要帮助：
 
-- 💬 **讨论** - 使用 [GitHub 讨论](https://github.com/username/otamoryx/discussions)
+- 💬 **讨论** - 使用 [GitHub 讨论](https://github.com/OtamoryX/Vunori/discussions)
 - 🐛 **问题** - 为错误或功能请求创建问题
 - 📧 **邮件** - 直接联系维护者
 
@@ -418,4 +418,4 @@ docs: 更新 API 文档
 
 ### 📄 许可证
 
-通过为 OtamoryX 做出贡献，您同意您的贡献将在 GNU 通用公共许可证 v3.0 下许可。
+通过为 Vunori 做出贡献，您同意您的贡献将在 GNU 通用公共许可证 v3.0 下许可。

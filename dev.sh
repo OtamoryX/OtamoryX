@@ -1,5 +1,5 @@
 #!/bin/bash
-# OtamoryX 开发环境一键启动脚本
+# Vunori 开发环境一键启动脚本
 
 set -e
 
@@ -42,14 +42,14 @@ if [ -f "$PID_FILE" ]; then
 fi
 
 echo -e "${CYAN}========================================${NC}"
-echo -e "${CYAN}   OtamoryX 开发环境启动${NC}"
+echo -e "${CYAN}   Vunori 开发环境启动${NC}"
 echo -e "${CYAN}========================================${NC}"
 
 # 启动后端
 echo -e "\n${YELLOW}[1/2]${NC} 启动后端 (Rust/Axum)..."
 cd "$ROOT/backend"
 cargo build 2>&1 | tail -3
-RUST_LOG=trace cargo run > "$BACKEND_LOG" 2>&1 &
+VUNORI_RUST_LOG=trace cargo run > "$BACKEND_LOG" 2>&1 &
 BACKEND_PID=$!
 echo "$BACKEND_PID" > "$PID_FILE"
 

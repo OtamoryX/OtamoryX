@@ -434,7 +434,7 @@ pub struct AITagRelationSettings {
     pub transport: String,
     /// OpenRouter Alpha Decisions endpoint. It is configuration, not a credential.
     pub endpoint: String,
-    /// Private GPU Gate relay URL. The JEV provider key remains in OtamoryX settings.
+    /// Private GPU Gate relay URL. The JEV provider key remains in Vunori settings.
     pub gpu_gate_endpoint: String,
     /// GPU Gate Ollama System One endpoint for local decision models.
     pub ollama_endpoint: String,

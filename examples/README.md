@@ -1,6 +1,6 @@
-# OtamoryX 示例和模板
+# Vunori 示例和模板
 
-这个目录包含了 OtamoryX 数字漫画管理平台的各种示例、模板和开发资源。
+这个目录包含了 Vunori 数字漫画管理平台的各种示例、模板和开发资源。
 
 ## 目录结构
 
@@ -83,8 +83,8 @@ examples/
 curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
 
 # 克隆项目
-git clone https://github.com/your-org/otamoryx.git
-cd otamoryx/examples/plugins
+git clone https://github.com/OtamoryX/Vunori.git
+cd Vunori/examples/plugins
 
 # 选择一个示例开始学习
 cd metadata-extractor  # 或 image-processor
@@ -100,7 +100,7 @@ ls target/*.tar.gz
 ```
 
 ### 4. 安装和配置
-1. 启动 OtamoryX 系统
+1. 启动 Vunori 系统
 2. 进入管理界面的"插件管理"页面
 3. 上传生成的 `.tar.gz` 文件
 4. 配置插件参数
@@ -182,8 +182,8 @@ scheduled_tasks = true             # 定时任务
 
 ### 社区资源
 - 📚 [完整文档](../docs/)
-- 🐛 [问题反馈](https://github.com/your-org/otamoryx/issues)
-- 💬 [讨论社区](https://github.com/your-org/otamoryx/discussions)
+- 🐛 [问题反馈](https://github.com/OtamoryX/Vunori/issues)
+- 💬 [讨论社区](https://github.com/OtamoryX/Vunori/discussions)
 - 📧 技术支持邮箱
 
 ### 许可证
@@ -191,4 +191,4 @@ scheduled_tasks = true             # 定时任务
 
 ---
 
-开始你的插件开发之旅吧！从选择一个感兴趣的示例开始，逐步学习和掌握 OtamoryX 插件开发的各种技术和最佳实践。
+开始你的插件开发之旅吧！从选择一个感兴趣的示例开始，逐步学习和掌握 Vunori 插件开发的各种技术和最佳实践。

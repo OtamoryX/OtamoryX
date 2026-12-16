@@ -5,9 +5,9 @@
       <!-- Logo + 标题 -->
       <div class="text-center mb-8">
         <div class="flex justify-center mb-4">
-          <img src="/icon.png" alt="OtamoryX" class="w-16 h-16 rounded-xl" onerror="this.style.display='none'" />
+          <img src="/vunori-icon.svg" alt="Vunori" class="w-16 h-16 rounded-xl" onerror="this.style.display='none'" />
         </div>
-        <h1 class="text-2xl font-semibold text-[var(--text-primary)] mb-1">OtamoryX</h1>
+        <h1 class="text-2xl font-semibold text-[var(--text-primary)] mb-1">Vunori</h1>
         <p class="text-sm text-[var(--text-secondary)]">{{ isInitializing ? "初始化系统" : "登录到漫画图书馆" }}</p>
       </div>
 

@@ -985,7 +985,7 @@ async fn version_listing_query_count_is_constant_for_a_large_library() {
     use std::time::Instant;
 
     let path = std::env::temp_dir().join(format!(
-        "otamoryx-version-list-{}.sqlite",
+        "vunori-version-list-{}.sqlite",
         uuid::Uuid::new_v4()
     ));
     let options = sqlx::sqlite::SqliteConnectOptions::new()

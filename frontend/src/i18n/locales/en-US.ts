@@ -161,7 +161,7 @@ export default {
       apiKeyPlaceholderConfigured:
         "Configured. Leave blank to keep the current key",
       apiKeyHint:
-        "OtamoryX stores the key after saving and uses it to authenticate JEV requests. It is never shown here.",
+        "Vunori stores the key after saving and uses it to authenticate JEV requests. It is never shown here.",
       apiKeyHintConfigured:
         "The key is configured. Leave it blank to keep it; it authenticates JEV requests.",
     },

@@ -187,7 +187,7 @@ impl ArchiveService {
             }
         }
 
-        std::env::var("CACHE_PATH")
+        crate::utils::environment::var("CACHE_PATH")
             .map(PathBuf::from)
             .unwrap_or_else(|_| PathBuf::from("./data/cache"))
     }

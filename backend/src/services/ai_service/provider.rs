@@ -1555,7 +1555,7 @@ pub(super) fn configured_api_key_for_connection(
     if connection.auth_mode == AIAuthMode::None {
         return None;
     }
-    std::env::var("AI_PROVIDER_API_KEY")
+    crate::utils::environment::var("AI_PROVIDER_API_KEY")
         .ok()
         .filter(|value| !value.trim().is_empty())
         .or_else(|| {
@@ -1580,20 +1580,48 @@ pub(super) fn authenticated_post(
     }
 }
 
-pub(super) fn apply_request_context(
+pub(crate) fn apply_request_context(
     request: reqwest::RequestBuilder,
     request_context: Option<&AIRequestContext>,
+) -> reqwest::RequestBuilder {
+    let configured = std::env::var("VUNORI_GPU_GATE_NEW_HEADERS").ok();
+    apply_request_context_with_new_headers(
+        request,
+        request_context,
+        gpu_gate_new_headers_enabled(configured.as_deref()),
+    )
+}
+
+pub(super) fn gpu_gate_new_headers_enabled(configured: Option<&str>) -> bool {
+    configured.is_some_and(|value| value.trim().eq_ignore_ascii_case("true"))
+}
+
+pub(super) fn apply_request_context_with_new_headers(
+    request: reqwest::RequestBuilder,
+    request_context: Option<&AIRequestContext>,
+    new_headers_enabled: bool,
 ) -> reqwest::RequestBuilder {
     let Some(context) = request_context else {
         return request;
     };
-    request
+    let request_id = Uuid::new_v4().to_string();
+    // Keep the established wire identity until a Gate that strips both generations is deployed.
+    let request = request
         .header("X-OtamoryX-Task-Id", &context.task_id)
         .header("X-OtamoryX-Attempt-Id", &context.attempt_id)
         .header("X-OtamoryX-Job-Type", &context.job_type)
         // One durable attempt may issue several completion-recovery requests. Keep those
         // requests individually addressable while retaining the same task/attempt grouping.
-        .header("X-OtamoryX-Request-Id", Uuid::new_v4().to_string())
+        .header("X-OtamoryX-Request-Id", &request_id);
+    if new_headers_enabled {
+        request
+            .header("X-Vunori-Task-Id", &context.task_id)
+            .header("X-Vunori-Attempt-Id", &context.attempt_id)
+            .header("X-Vunori-Job-Type", &context.job_type)
+            .header("X-Vunori-Request-Id", request_id)
+    } else {
+        request
+    }
 }
 
 pub(super) fn chat_completions_endpoint(base_url: &str) -> Result<String> {

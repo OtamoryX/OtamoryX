@@ -6,7 +6,7 @@ manifest_version = 1
 plugin_api_version = 1
 type = "metadata"
 description = "Fetch metadata from E-Hentai by source URL or automatically matched title."
-author = "OtamoryX Team"
+author = "Vunori Team"
 cooldown = 3
 oneshot_arg = "E-Hentai gallery URL or gid/token pair"
 

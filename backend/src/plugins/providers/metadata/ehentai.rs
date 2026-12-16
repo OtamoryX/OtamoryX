@@ -113,7 +113,7 @@ pub async fn fetch_metadata(
 ) -> Result<PluginOutput, String> {
     let client = Client::builder()
         .timeout(Duration::from_millis(config.request_timeout_ms))
-        .user_agent("OtamoryX Metadata/1.0")
+        .user_agent("Vunori Metadata/1.0")
         .build()
         .map_err(|err| format!("创建 E-Hentai 请求失败: {err}"))?;
     let gallery_id_number = gallery_id
@@ -177,7 +177,7 @@ pub async fn search_candidates_for_auto_match(
     }
     let client = Client::builder()
         .timeout(Duration::from_millis(config.request_timeout_ms))
-        .user_agent("OtamoryX Metadata/1.0")
+        .user_agent("Vunori Metadata/1.0")
         .build()
         .map_err(|err| format!("创建 E-Hentai 请求失败: {err}"))?;
     let quoted_title = format!("\"{title}\"");

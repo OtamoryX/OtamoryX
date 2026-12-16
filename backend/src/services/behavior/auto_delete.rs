@@ -238,7 +238,7 @@ mod tests {
             .execute(&pool).await.unwrap();
         sqlx::query("CREATE TABLE archive_dispositions (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, archive_id TEXT NOT NULL, disposition TEXT NOT NULL, reason TEXT, source TEXT NOT NULL, metadata_json TEXT NOT NULL, decision_key TEXT, created_at DATETIME NOT NULL, updated_at DATETIME NOT NULL)")
             .execute(&pool).await.unwrap();
-        let dir = std::env::temp_dir().join(format!("otamoryx-auto-delete-{}", Uuid::new_v4()));
+        let dir = std::env::temp_dir().join(format!("vunori-auto-delete-{}", Uuid::new_v4()));
         tokio::fs::create_dir_all(&dir).await.unwrap();
         (pool, dir)
     }

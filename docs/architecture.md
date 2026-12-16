@@ -1,4 +1,4 @@
-# OtamoryX 在线漫画阅读器技术架构文档
+# Vunori 在线漫画阅读器技术架构文档
 
 **版本**: 1.0  
 **日期**: 2025年7月28日  
@@ -11,7 +11,7 @@
 ## 1. 项目概述
 
 ### 1.1 项目目标
-OtamoryX是一个开源、可自部署的数字漫画阅读器和管理平台，旨在为用户提供现代化、功能丰富的替代方案（对标LANraragi等现有解决方案）。系统支持用户通过Web浏览器和原生桌面界面组织、阅读和管理其数字漫画收藏。采用现代化三层架构：
+Vunori是一个开源、可自部署的数字漫画阅读器和管理平台，旨在为用户提供现代化、功能丰富的替代方案（对标LANraragi等现有解决方案）。系统支持用户通过Web浏览器和原生桌面界面组织、阅读和管理其数字漫画收藏。采用现代化三层架构：
 - **核心后端服务** - 数据管理、API服务、文件处理
 - **Web前端界面** - 响应式现代化用户界面  
 - **跨平台桌面客户端** - 原生桌面体验
@@ -37,7 +37,7 @@ OtamoryX是一个开源、可自部署的数字漫画阅读器和管理平台，
 **核心优势**: Rust生态协同效应 + 前端代码完全复用，一套Vue代码既可部署为网站，也可无缝打包成原生桌面应用。
 
 ### 1.5 插件系统架构（规划中 - v1.1.0）
-OtamoryX将采用模块化插件架构，支持第三方扩展：
+Vunori将采用模块化插件架构，支持第三方扩展：
 - **插件发现**: 自动扫描和注册插件
 - **标准化API**: 统一的插件接口和钩子系统
 - **安全沙盒**: 插件权限控制和安全验证
@@ -222,7 +222,7 @@ src/
 
 #### 2.4.1 缓存架构概述
 
-OtamoryX实现了多层智能缓存系统，优化存档访问性能和用户体验：
+Vunori实现了多层智能缓存系统，优化存档访问性能和用户体验：
 
 **核心挑战**：
 - 每次页面请求都解压整个存档会造成严重性能问题
@@ -932,7 +932,7 @@ notify = "6.0"
 
 ```json
 {
-  "productName": "OtamoryX",
+  "productName": "Vunori",
   "version": "1.0.0",
   "build": {
     "distDir": "../frontend/dist",
@@ -942,7 +942,7 @@ notify = "6.0"
   "app": {
     "windows": [
       {
-        "title": "OtamoryX - 漫画阅读器",
+        "title": "Vunori - 漫画阅读器",
         "width": 1200,
         "height": 800,
         "minWidth": 800,
@@ -960,7 +960,7 @@ notify = "6.0"
       "all": false,
       "readFile": true,
       "readDir": true,
-      "scope": ["$APPDATA/otamoryx/*", "$HOME/Pictures/*"]
+      "scope": ["$APPDATA/vunori/*", "$HOME/Pictures/*"]
     },
     "dialog": {
       "all": false,
@@ -1016,7 +1016,7 @@ async fn import_local_folder(path: String) -> Result<Vec<String>, String> {
 async fn show_notification(title: String, body: String) -> Result<(), String> {
     use tauri::api::notification::Notification;
     
-    Notification::new("com.otamoryx.app")
+    Notification::new("com.vunori.app")
         .title(&title)
         .body(&body)
         .show()
@@ -1373,7 +1373,7 @@ scheduled_tasks = true
 
 **插件模板**
 ```rust
-use otamoryx_plugin_api::*;
+use plugin_api::*; // SDK crate name is not published yet.
 
 #[derive(Default)]
 pub struct MyPlugin;
@@ -1960,7 +1960,7 @@ cargo tauri dev --debug
 ```bash
 # Rust性能分析
 cargo install cargo-profiler
-cargo profiler callgrind --bin otamoryx-server
+cargo profiler callgrind --bin vunori-server
 
 # 前端性能分析
 # Chrome DevTools -> Performance

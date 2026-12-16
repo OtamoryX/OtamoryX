@@ -3212,7 +3212,7 @@ mod tests {
 
     #[tokio::test]
     async fn concurrent_sqlite_claims_settle_each_job_exactly_once() {
-        let path = std::env::temp_dir().join(format!("otamoryx-claims-{}.sqlite", Uuid::new_v4()));
+        let path = std::env::temp_dir().join(format!("vunori-claims-{}.sqlite", Uuid::new_v4()));
         let pool = sqlx::sqlite::SqlitePoolOptions::new()
             .max_connections(5)
             .connect_with(
@@ -3282,7 +3282,7 @@ mod tests {
     #[tokio::test]
     async fn expired_lease_recovers_the_same_job_after_locked_failure_update() {
         let database_path =
-            std::env::temp_dir().join(format!("otamoryx-ai-queue-lock-{}.sqlite", Uuid::new_v4()));
+            std::env::temp_dir().join(format!("vunori-ai-queue-lock-{}.sqlite", Uuid::new_v4()));
         let options = SqliteConnectOptions::new()
             .filename(&database_path)
             .create_if_missing(true)

@@ -1,4 +1,4 @@
-# OtamoryX Security Scanning Workflow
+# Vunori Security Scanning Workflow
 # Licensed under GPL-3.0 License - see LICENSE file for details
 name: Security Scan
 
@@ -91,14 +91,14 @@ jobs:
       with:
         context: .
         load: true
-        tags: otamoryx:test
+        tags: vunori:test
         cache-from: type=gha,scope=security-scan
         cache-to: type=gha,scope=security-scan,mode=max
 
     - name: Run Trivy vulnerability scanner
       uses: aquasecurity/trivy-action@master
       with:
-        image-ref: 'otamoryx:test'
+        image-ref: 'vunori:test'
         format: 'sarif'
         output: 'trivy-results.sarif'
 

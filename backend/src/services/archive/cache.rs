@@ -160,7 +160,8 @@ impl ArchiveCacheConfig {
         }
 
         // Fallback to environment variable, then default
-        let cache_path = std::env::var("CACHE_PATH").unwrap_or_else(|_| "./data/cache".to_string());
+        let cache_path = crate::utils::environment::var("CACHE_PATH")
+            .unwrap_or_else(|_| "./data/cache".to_string());
 
         // Save to database for future use
         if let Err(e) = Self::save_cache_path_to_db(pool, &cache_path).await {
@@ -190,7 +191,7 @@ impl ArchiveCacheConfig {
     }
 
     fn default_disk_cache_path() -> Option<PathBuf> {
-        std::env::var("CACHE_PATH")
+        crate::utils::environment::var("CACHE_PATH")
             .map(PathBuf::from)
             .ok()
             .or_else(|| Some(PathBuf::from("./data/cache")))

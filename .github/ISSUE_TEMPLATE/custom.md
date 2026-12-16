@@ -1,6 +1,6 @@
 ---
 name: ❓ Question / Discussion
-about: Ask a question or start a discussion about OtamoryX
+about: Ask a question or start a discussion about Vunori
 title: '[QUESTION] '
 labels: ['question']
 assignees: ''
@@ -23,7 +23,7 @@ What type of question is this?
 
 ## 🖥️ Environment (if applicable)
 - OS: [e.g. Windows 11, macOS 13.0, Ubuntu 22.04]
-- OtamoryX Version: [e.g. v1.0.0]
+- Vunori Version: [e.g. v1.0.0]
 - Deployment Method: [e.g. Docker, Standalone Binary, Desktop App]
 
 ## 📋 Context

@@ -1,5 +1,6 @@
 //! Random recommendation queries and their metrics.
 
+pub mod cooccurrence_rebuild;
 pub mod metrics;
 pub mod namespace_policy;
 pub mod semantic_edges;

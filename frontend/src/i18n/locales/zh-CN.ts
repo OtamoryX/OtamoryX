@@ -153,7 +153,7 @@ export default {
       apiKeyNotConfigured: "未配置密钥",
       apiKeyPlaceholder: "输入 JEV API Key",
       apiKeyPlaceholderConfigured: "已配置。留空时保留现有密钥",
-      apiKeyHint: "保存后由 OtamoryX 服务端保存，并用于 JEV 请求认证；此处不会回显。",
+      apiKeyHint: "保存后由 Vunori 服务端保存，并用于 JEV 请求认证；此处不会回显。",
       apiKeyHintConfigured: "密钥已配置，留空会保留现有密钥；调用 JEV 时用于认证。",
     },
     weightedTagGraph: {
